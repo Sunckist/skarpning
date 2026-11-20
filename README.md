@@ -23,10 +23,11 @@ open build/Skärpning.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
-The build bundles `build/models/Restoration.mlpackage` if it exists, but the
-app prefers the file in `build/models` itself and reloads it when it
-changes, so a newly exported model is picked up without a rebuild or
-restart.
+The build bundles `build/models/Restoration.mlpackage` if it exists, else
+`Resources/Restoration.mlpackage`, a model trained on synthetic screens
+only that is part of the repository. A development build prefers the file
+in `build/models` itself and reloads it when it changes, so a newly
+exported model is picked up without a rebuild or restart.
 
 The app has no window of its own. It starts with a window picker like
 macOS's own: click the window that shows the screen share, or press Escape

@@ -44,11 +44,14 @@ build/make-icon "$APP/Contents/Resources/AppIcon.icns"
 # it when it changes, so a newly trained model needs no rebuild.
 plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
 
-# The restoration model, if one has been trained and exported
-# (scripts/train.sh export --name Restoration ...). Compiled at launch.
+# The restoration model: one trained and exported locally
+# (scripts/train.sh export --name Restoration ...) if there is one, else the
+# committed one in Resources, trained on synthetic screens only.
 rm -rf "$APP/Contents/Resources/Restoration.mlpackage"
 if [[ -d build/models/Restoration.mlpackage ]]; then
   cp -R build/models/Restoration.mlpackage "$APP/Contents/Resources/"
+else
+  cp -R Resources/Restoration.mlpackage "$APP/Contents/Resources/"
 fi
 
 # macOS ties the screen recording permission to the code signature. With
