@@ -7,6 +7,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var captureState: WindowCapture.State = .idle
     @Published private(set) var sourceSize: CGSize = .zero
     @Published private(set) var framesPerSecond: Double = 0
+    /// Smoothed edge width measured in the captured frames, in pixels.
+    @Published private(set) var measuredEdgeWidth: Double?
 
     @Published var params: EnhanceParams {
         didSet {
@@ -27,6 +29,11 @@ final class AppModel: ObservableObject {
     let renderer: FrameRenderer?
     private let capture = WindowCapture()
 
+    // Edge width measurement, done on the capture queue about once a second.
+    private let edgeWidthEstimator = EdgeWidthEstimator()
+    private let estimationContext = CIContext(options: Enhancer.contextOptions)
+    private var lastEstimation = Date.distantPast
+
     private var frameCount = 0
     private var fpsTimer: Timer?
 
@@ -40,6 +47,7 @@ final class AppModel: ObservableObject {
         capture.onFrame = { [weak self] image in
             guard let self else { return }
             self.renderer?.submit(image)
+            self.measureEdgeWidthIfDue(image)
             let size = image.extent.size
             DispatchQueue.main.async {
                 self.frameCount += 1
@@ -55,6 +63,8 @@ final class AppModel: ObservableObject {
                 if state != .capturing {
                     self.renderer?.clear()
                     self.sourceSize = .zero
+                    self.measuredEdgeWidth = nil
+                    self.renderer?.estimatedEdgeWidth = nil
                 }
             }
         }
@@ -78,6 +88,19 @@ final class AppModel: ObservableObject {
 
     func resetParams() {
         params = .default
+    }
+
+    /// Called on the capture queue for every new frame.
+    private func measureEdgeWidthIfDue(_ image: CIImage) {
+        guard Date().timeIntervalSince(lastEstimation) >= 1 else { return }
+        lastEstimation = Date()
+        guard let estimate = edgeWidthEstimator.estimate(image, context: estimationContext) else { return }
+        DispatchQueue.main.async {
+            // Smooth so that the rendering does not jump between frames.
+            let smoothed = self.measuredEdgeWidth.map { 0.7 * $0 + 0.3 * estimate } ?? estimate
+            self.measuredEdgeWidth = smoothed
+            self.renderer?.estimatedEdgeWidth = smoothed
+        }
     }
 
     // MARK: - Persistence

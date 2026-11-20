@@ -13,10 +13,50 @@ struct EnhanceParams: Equatable, Codable {
     var sharpen: Double = 0
     /// Window radius in captured pixels for color fix and denoise.
     var radius: Double = 3
+    /// How far, in captured pixels, the crisp stage looks for the two sides of
+    /// an edge. Should roughly match the width of blurred edges: too small
+    /// leaves edges soft, too large closes the gaps between strokes.
+    var edgeWidth: Double = 2
+    /// Use the edge width measured by `EdgeWidthEstimator` instead.
+    var autoEdgeWidth = true
 
     /// Chosen with `scripts/eval.sh --sweep`: best edge similarity (GMSD)
     /// without making OCR worse. Sharpening on top of crisp edges only hurt.
     static let `default` = EnhanceParams()
+}
+
+extension EnhanceParams {
+    /// Decodes saved settings, falling back to defaults for missing keys so
+    /// that settings saved by older versions keep working.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = EnhanceParams()
+        colorFix = try container.decodeIfPresent(Double.self, forKey: .colorFix) ?? defaults.colorFix
+        denoise = try container.decodeIfPresent(Double.self, forKey: .denoise) ?? defaults.denoise
+        crispness = try container.decodeIfPresent(Double.self, forKey: .crispness) ?? defaults.crispness
+        sharpen = try container.decodeIfPresent(Double.self, forKey: .sharpen) ?? defaults.sharpen
+        radius = try container.decodeIfPresent(Double.self, forKey: .radius) ?? defaults.radius
+        edgeWidth = try container.decodeIfPresent(Double.self, forKey: .edgeWidth) ?? defaults.edgeWidth
+        autoEdgeWidth = try container.decodeIfPresent(Bool.self, forKey: .autoEdgeWidth) ?? defaults.autoEdgeWidth
+    }
+
+    static let edgeWidthRange = 1.5...6.0
+
+    /// The parameters to render with: in auto mode the edge width is derived
+    /// from the measured one (if there is a measurement).
+    ///
+    /// The measured width is scaled down considerably. Calibrated with
+    /// `scripts/eval.sh --calibrate` and real screenshots: the measurement is
+    /// dominated by the larger text in a frame, and smaller text in the same
+    /// frame (terminals, annotations) closes up quickly when the width is too
+    /// large, while a too small width only costs a little sharpness.
+    func resolved(estimatedEdgeWidth: Double?) -> EnhanceParams {
+        guard autoEdgeWidth, let estimatedEdgeWidth else { return self }
+        var params = self
+        params.edgeWidth = min(Self.edgeWidthRange.upperBound,
+                               max(Self.edgeWidthRange.lowerBound, 0.6 * estimatedEdgeWidth))
+        return params
+    }
 }
 
 /// Text-oriented clean-up of a compressed, downscaled screen share.
@@ -85,9 +125,9 @@ final class Enhancer {
     }
 
     private func crisp(_ image: CIImage, params: EnhanceParams, scale: CGFloat) -> CIImage {
-        // Look at a neighborhood that covers about the same source area
-        // regardless of the output scale.
-        let spread = max(1, Float(scale))
+        // The kernel samples a 5×5 grid with this spacing, i.e. it looks
+        // ±edgeWidth captured pixels around each pixel at any output scale.
+        let spread = max(1, Float(params.edgeWidth * scale / 2))
         let margin = CGFloat(spread) * 2 + 2
         return kernels.crisp.apply(
             extent: image.extent,

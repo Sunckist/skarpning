@@ -38,6 +38,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     var mode = ViewMode.enhanced { didSet { requestRedraw() } }
     /// Position of the compare divider as a fraction of the view width.
     var splitFraction: CGFloat = 0.5 { didSet { requestRedraw() } }
+    /// Measured edge width of the captured frames, used in auto mode.
+    var estimatedEdgeWidth: Double? { didSet { requestRedraw() } }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
@@ -121,6 +123,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     /// Scales the frame to fit, centers it and applies the view mode.
     private func composeFrame(_ frame: CIImage, in size: CGSize) -> CIImage {
         let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
+        let params = self.params.resolved(estimatedEdgeWidth: estimatedEdgeWidth)
 
         func placed(_ image: CIImage) -> CIImage {
             let offset = CGPoint(x: ((size.width - image.extent.width) / 2).rounded(),

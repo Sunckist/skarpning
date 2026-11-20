@@ -300,6 +300,9 @@ func makeCases() -> [TestCase] {
         ("dark-code-harsh", highlighted(codeSample, theme: darkTheme, font: code11), darkTheme, codeSample, 0.5, 0.3),
         ("light-code-harsh", highlighted(codeSample, theme: lightTheme, font: code11), lightTheme, codeSample, 0.5, 0.3),
         ("light-prose-harsh", proseText(lightTheme), lightTheme, proseSample, 0.45, 0.3),
+        // Resembles real Zoom shares of a large screen: heavily downscaled,
+        // so very soft, but with moderate compression.
+        ("dark-code-zoom", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample, 0.38, 0.6),
     ]
     return specs.map { name, text, theme, truth, scale, quality in
         let reference = render(text, background: theme.background, size: canvas)
@@ -314,9 +317,17 @@ func makeCases() -> [TestCase] {
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 let ciContext = CIContext(options: Enhancer.contextOptions)
 let enhancer = Enhancer()
+let edgeWidthEstimator = EdgeWidthEstimator()
+
+func estimatedEdgeWidth(_ image: CGImage) -> String {
+    edgeWidthEstimator.estimate(CIImage(cgImage: image), context: ciContext)
+        .map { String(format: "%.2f px", $0) } ?? "n/a"
+}
 
 func enhanced(_ image: CGImage, params: EnhanceParams, scale: CGFloat = 1) -> CGImage {
-    let output = enhancer.enhance(CIImage(cgImage: image), scale: scale, params: params)
+    let input = CIImage(cgImage: image)
+    let estimate = params.autoEdgeWidth ? edgeWidthEstimator.estimate(input, context: ciContext) : nil
+    let output = enhancer.enhance(input, scale: scale, params: params.resolved(estimatedEdgeWidth: estimate))
     return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
 }
 
@@ -361,8 +372,9 @@ func describe(_ s: Score) -> String {
 }
 
 func describe(_ p: EnhanceParams) -> String {
-    String(format: "colorFix=%.2f denoise=%.2f crispness=%.2f sharpen=%.2f radius=%.0f",
-           p.colorFix, p.denoise, p.crispness, p.sharpen, p.radius)
+    String(format: "colorFix=%.2f denoise=%.2f crispness=%.2f sharpen=%.2f radius=%.0f edgeWidth=%@",
+           p.colorFix, p.denoise, p.crispness, p.sharpen, p.radius,
+           p.autoEdgeWidth ? "auto" : String(format: "%.1f", p.edgeWidth))
 }
 
 func savePNG(_ image: CGImage, to url: URL) {
@@ -402,6 +414,7 @@ func writeComparison(_ testCase: TestCase, enhanced: CGImage, to directory: URL)
 
 var params = EnhanceParams.default
 var sweep = false
+var calibrate = false
 var ocr = true
 var outputDirectory = URL(fileURLWithPath: "build/eval")
 var imagePaths: [String] = []
@@ -412,6 +425,7 @@ var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
     switch argument {
     case "--sweep": sweep = true
+    case "--calibrate": calibrate = true
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
@@ -424,6 +438,10 @@ while let argument = arguments.popFirst() {
         crops.append(CGRect(x: values[0], y: values[1], width: values[2], height: values[3]))
     case "--set":
         let pair = (arguments.popFirst() ?? "").split(separator: "=")
+        if pair.count == 2, pair[0] == "edgeWidth", pair[1] == "auto" {
+            params.autoEdgeWidth = true
+            continue
+        }
         guard pair.count == 2, let value = Double(pair[1]) else { fatalError("bad --set") }
         switch pair[0] {
         case "colorFix": params.colorFix = value
@@ -431,6 +449,7 @@ while let argument = arguments.popFirst() {
         case "crispness": params.crispness = value
         case "sharpen": params.sharpen = value
         case "radius": params.radius = value
+        case "edgeWidth": params.edgeWidth = value; params.autoEdgeWidth = false
         default: fatalError("unknown parameter \(pair[0])")
         }
     default: fatalError("unknown argument \(argument)")
@@ -450,7 +469,7 @@ func evaluateImage(at path: String) {
     let original = scaledOriginal(image, scale: imageScale)
     let output = enhanced(image, params: params, scale: imageScale)
     let name = url.deletingPathExtension().lastPathComponent
-    print("\(name) (\(image.width)×\(image.height), scale \(imageScale))")
+    print("\(name) (\(image.width)×\(image.height), scale \(imageScale)), estimated edge width \(estimatedEdgeWidth(image))")
 
     if ocr {
         let before = ocrStatistics(original), after = ocrStatistics(output)
@@ -478,6 +497,22 @@ if !imagePaths.isEmpty {
 }
 
 let cases = makeCases()
+
+if calibrate {
+    // Relates the estimated edge width of each degraded case to the edgeWidth
+    // parameter that works best for it.
+    for testCase in cases {
+        print("\(testCase.name): estimated edge width \(estimatedEdgeWidth(testCase.degraded))")
+        for edgeWidth in [1.5, 2, 3, 4, 5, 6] {
+            var p = params
+            p.edgeWidth = edgeWidth
+            p.autoEdgeWidth = false
+            let s = score(enhanced(testCase.degraded, params: p), testCase, ocr: ocr)
+            print(String(format: "  edgeWidth %.1f: ", edgeWidth) + describe(s))
+        }
+    }
+    exit(0)
+}
 
 if sweep {
     let baseline = Score.mean(cases.map { score($0.degraded, $0, ocr: false) })
