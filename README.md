@@ -68,3 +68,17 @@ upscale back to window size), enhances them and compares with the reference:
 
 Comparison images (reference | degraded | enhanced) and magnified crops are
 written to `build/eval/`. The tool needs GPU access.
+
+### Real screenshots
+
+```sh
+scripts/eval.sh --image testdata/share.png --crop 790,420,900,280
+```
+
+Enhances a real screenshot of a screen share and writes original | enhanced
+crops (`--crop x,y,width,height` in image pixels, top left origin; repeatable)
+plus the full enhanced image. Without a reference there are no quality
+metrics; the tool prints how much text Apple Vision finds and how confident it
+is, which is only a rough proxy. `--scale` simulates viewing the share larger
+or smaller. `testdata/` is ignored by git, since screenshots of colleagues'
+screens usually contain things that should not be published.
