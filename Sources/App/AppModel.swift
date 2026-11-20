@@ -2,21 +2,14 @@ import Combine
 import CoreImage
 import Foundation
 
-/// Connects window capture with rendering and exposes state to the UI.
+/// Connects window capture, the restoration model and the overlay, and
+/// exposes state to the UI.
 final class AppModel: ObservableObject {
     @Published private(set) var captureState: WindowCapture.State = .idle
     @Published private(set) var sourceSize: CGSize = .zero
     @Published private(set) var framesPerSecond: Double = 0
-    /// Smoothed edge width measured in the captured frames, in pixels.
-    @Published private(set) var measuredEdgeWidth: Double?
 
-    @Published var params: EnhanceParams {
-        didSet {
-            renderer?.params = params
-            saveParams()
-        }
-    }
-    @Published var mode: ViewMode = .enhanced {
+    @Published var mode: ViewMode = .sharpened {
         didSet {
             renderer?.mode = mode
             updateCompareHandle()
@@ -30,9 +23,6 @@ final class AppModel: ObservableObject {
             updateCompareHandle()
         }
     }
-    /// Whether the tuning popover is shown. Kept here rather than in `@State`,
-    /// whose macro plugin only ships with full Xcode.
-    @Published var showsTuning = false
 
     enum ModelStatus: Equatable {
         case loading
@@ -42,52 +32,34 @@ final class AppModel: ObservableObject {
 
     /// State of the restoration model (Resources/Restoration.mlpackage).
     @Published private(set) var modelStatus = ModelStatus.loading
-    /// Restore frames with the model instead of the filter, when it is ready.
-    @Published var useModel: Bool {
-        didSet {
-            UserDefaults.standard.set(useModel, forKey: Self.useModelKey)
-            updateRendererModel()
-        }
-    }
 
     let renderer: FrameRenderer?
     private let overlay: OverlayController?
     private let capture = WindowCapture()
 
-    // Edge width measurement, done on the capture queue about once a second.
-    private let edgeWidthEstimator = EdgeWidthEstimator()
-    private let estimationContext = CIContext(options: Enhancer.contextOptions)
-    private var lastEstimation = Date.distantPast
-
     private var frameCount = 0
     private var fpsTimer: Timer?
 
-    // Model restoration, on its own queue. Only the latest frame is restored:
+    // Restoration, on its own queue. Only the latest frame is restored:
     // frames that arrive while the model is busy replace the pending one.
-    private var restorer: ModelRestorer?
     private let modelQueue = DispatchQueue(label: "sharpen.model", qos: .userInteractive)
-    private let restoreContext = CIContext(options: Enhancer.contextOptions)
+    private let restoreContext = CIContext(options: ImagePipeline.contextOptions)
+    /// Guards `restorer`, `pendingFrame` and `isRestoring`.
     private let pendingLock = NSLock()
+    private var restorer: ModelRestorer?
     private var pendingFrame: CIImage?
     private var isRestoring = false
-
-    private static let paramsKey = "EnhanceParams"
-    private static let useModelKey = "UseModel"
 
     init() {
         renderer = FrameRenderer()
         overlay = renderer.map(OverlayController.init)
-        params = Self.loadParams()
-        useModel = UserDefaults.standard.object(forKey: Self.useModelKey) as? Bool ?? true
-        renderer?.params = params
         overlay?.onDividerDrag = { [weak self] fraction in self?.splitFraction = fraction }
         loadModel()
 
         capture.onFrame = { [weak self] image in
             guard let self else { return }
             self.renderer?.submit(image)
-            self.restoreIfEnabled(image)
-            self.measureEdgeWidthIfDue(image)
+            self.restore(image)
             let size = image.extent.size
             DispatchQueue.main.async {
                 self.frameCount += 1
@@ -105,14 +77,12 @@ final class AppModel: ObservableObject {
                 self.captureState = state
                 if state == .capturing {
                     // The sharpened image is shown on top of the captured window.
-                    self.mode = .enhanced
+                    self.mode = .sharpened
                     self.overlay?.show()
                 } else {
                     self.overlay?.hide()
                     self.renderer?.clear()
                     self.sourceSize = .zero
-                    self.measuredEdgeWidth = nil
-                    self.renderer?.estimatedEdgeWidth = nil
                 }
             }
         }
@@ -134,10 +104,6 @@ final class AppModel: ObservableObject {
         capture.stop()
     }
 
-    func resetParams() {
-        params = .default
-    }
-
     private func updateCompareHandle() {
         overlay?.compareFraction = mode == .split ? splitFraction : nil
     }
@@ -146,16 +112,22 @@ final class AppModel: ObservableObject {
 
     private func loadModel() {
         guard let url = Bundle.main.url(forResource: "Restoration", withExtension: "mlpackage") else {
-            modelStatus = .unavailable("No model in the app bundle")
+            modelStatus = .unavailable("No AI model in the app; see README")
             return
         }
         modelQueue.async {
             do {
                 let restorer = try ModelRestorer(contentsOf: url)
+                self.pendingLock.lock()
+                self.restorer = restorer
+                self.pendingLock.unlock()
                 DispatchQueue.main.async {
-                    self.restorer = restorer
                     self.modelStatus = .ready
-                    self.updateRendererModel()
+                    // A static share delivers no new frames, so restore the
+                    // current one.
+                    if let frame = self.renderer?.currentFrame {
+                        self.restore(frame)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async { self.modelStatus = .unavailable(error.localizedDescription) }
@@ -163,20 +135,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var isModelActive: Bool { useModel && modelStatus == .ready }
-
-    private func updateRendererModel() {
-        renderer?.useModel = isModelActive
-        // A static share delivers no new frames, so restore the current one.
-        if isModelActive, let frame = renderer?.currentFrame {
-            restoreIfEnabled(frame)
-        }
-    }
-
     /// Queues `frame` for restoration. May be called from any thread.
-    private func restoreIfEnabled(_ frame: CIImage) {
-        guard let restorer, useModel else { return }
+    private func restore(_ frame: CIImage) {
         pendingLock.lock()
+        guard let restorer else {
+            pendingLock.unlock()
+            return
+        }
         pendingFrame = frame
         let start = !isRestoring
         isRestoring = true
@@ -208,34 +173,6 @@ final class AppModel: ObservableObject {
                     DebugLog.log("model: restoration failed: \(error)")
                 }
             }
-        }
-    }
-
-    /// Called on the capture queue for every new frame.
-    private func measureEdgeWidthIfDue(_ image: CIImage) {
-        guard Date().timeIntervalSince(lastEstimation) >= 1 else { return }
-        lastEstimation = Date()
-        guard let estimate = edgeWidthEstimator.estimate(image, context: estimationContext) else { return }
-        DispatchQueue.main.async {
-            // Smooth so that the rendering does not jump between frames.
-            let smoothed = self.measuredEdgeWidth.map { 0.7 * $0 + 0.3 * estimate } ?? estimate
-            self.measuredEdgeWidth = smoothed
-            self.renderer?.estimatedEdgeWidth = smoothed
-        }
-    }
-
-    // MARK: - Persistence
-
-    private static func loadParams() -> EnhanceParams {
-        guard let data = UserDefaults.standard.data(forKey: paramsKey),
-              let params = try? JSONDecoder().decode(EnhanceParams.self, from: data)
-        else { return .default }
-        return params
-    }
-
-    private func saveParams() {
-        if let data = try? JSONEncoder().encode(params) {
-            UserDefaults.standard.set(data, forKey: Self.paramsKey)
         }
     }
 }
