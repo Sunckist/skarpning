@@ -143,10 +143,15 @@ extension WindowCapture: SCStreamOutput {
         if DebugLog.isEnabled {
             DebugLog.log(every: 1, key: "capture.frame",
                          "capture: frame \(CVPixelBufferGetWidth(pixelBuffer))×\(CVPixelBufferGetHeight(pixelBuffer)), "
-                         + "mean brightness of samples \(Self.sampleBrightness(pixelBuffer))")
+                         + "mean brightness and alpha of samples \(Self.sampleBrightness(pixelBuffer))")
         }
 
+        // Some windows (e.g. Electron apps like Slack) are captured with a
+        // transparent alpha channel even where they look opaque. Core Image
+        // would treat the colors as premultiplied by that alpha and turn
+        // them black, so the frame is made opaque.
         var image = CIImage(cvPixelBuffer: pixelBuffer)
+        image = image.settingAlphaOne(in: image.extent)
 
         // The window content may not fill the whole buffer (e.g. right after
         // the window was resized). Crop to the content and ask for a new size.
@@ -173,24 +178,25 @@ extension WindowCapture: SCStreamOutput {
 }
 
 extension WindowCapture {
-    /// Average brightness (0...255) of a grid of pixels, for diagnostics:
-    /// tells whether captured frames are black.
-    static func sampleBrightness(_ buffer: CVPixelBuffer) -> Int {
+    /// Average brightness and alpha (0...255) of a grid of pixels, for
+    /// diagnostics: tells whether captured frames are black or transparent.
+    static func sampleBrightness(_ buffer: CVPixelBuffer) -> (brightness: Int, alpha: Int) {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return -1 }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return (-1, -1) }
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
         let pixels = base.assumingMemoryBound(to: UInt8.self)
-        var sum = 0, count = 0
+        var sum = 0, alpha = 0, count = 0
         for gy in 1..<10 {
             for gx in 1..<10 {
                 let offset = (height * gy / 10) * bytesPerRow + (width * gx / 10) * 4
                 sum += (Int(pixels[offset]) + Int(pixels[offset + 1]) + Int(pixels[offset + 2])) / 3
+                alpha += Int(pixels[offset + 3])
                 count += 1
             }
         }
-        return sum / count
+        return (sum / count, alpha / count)
     }
 }
 

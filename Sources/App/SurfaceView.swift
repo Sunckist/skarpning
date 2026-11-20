@@ -79,6 +79,7 @@ final class SurfaceView: NSView {
 
     /// Shows a rendered buffer. Call on the main thread once the GPU is done.
     func show(_ buffer: Buffer) {
+        DebugLog.saveImage(Self.bitmap(of: buffer.surface), name: "overlay")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.contents = buffer.surface
@@ -93,6 +94,19 @@ final class SurfaceView: NSView {
             needsAnotherDraw = false
             needsDisplay = true
         }
+    }
+
+    /// A CGImage with a copy of a BGRA surface's pixels, for diagnostics.
+    private static func bitmap(of surface: IOSurface) -> CGImage? {
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        let data = Data(bytes: surface.baseAddress, count: surface.bytesPerRow * surface.height)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(width: surface.width, height: surface.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: surface.bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+                                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     private static func makeBuffer(width: Int, height: Int, device: MTLDevice) -> Buffer? {
