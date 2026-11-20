@@ -13,6 +13,7 @@
 //
 // Usage: sharpen-eval [--sweep] [--no-ocr] [--out DIR] [--set name=value ...]
 //        sharpen-eval --image PATH [--scale S] [--crop x,y,w,h ...] [--set ...]
+//        --model PATH.mlpackage also scores a restoration model (Tools/Model)
 //
 // With --image, real screenshots are enhanced instead (no reference, so only
 // comparison crops and OCR statistics).
@@ -241,6 +242,21 @@ func enhanced(_ image: CGImage, params: EnhanceParams, scale: CGFloat = 1) -> CG
     return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
 }
 
+/// The restoration model, if one was given with --model.
+var restorer: ModelRestorer?
+
+/// The frame restored by the model, then scaled with Lanczos.
+func restored(_ image: CGImage, scale: CGFloat = 1) -> (image: CGImage, milliseconds: Double) {
+    guard let restorer else { fatalError("no model") }
+    let start = DispatchTime.now().uptimeNanoseconds
+    let output = try! restorer.restore(CIImage(cgImage: image), context: ciContext)
+    let rendered = ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
+    let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+    guard scale != 1 else { return (rendered, milliseconds) }
+    let scaled = ImageScaling.lanczos(CIImage(cgImage: rendered), scale: scale)
+    return (ciContext.createCGImage(scaled, from: scaled.extent, format: .RGBA8, colorSpace: colorSpace)!, milliseconds)
+}
+
 /// What the app shows in Original mode: the frame scaled with Lanczos.
 func scaledOriginal(_ image: CGImage, scale: CGFloat) -> CGImage {
     let output = ImageScaling.lanczos(CIImage(cgImage: image), scale: scale)
@@ -307,8 +323,8 @@ func sideBySide(_ images: [CGImage], crop: CGRect, magnification: Int) -> CGImag
     return context.makeImage()!
 }
 
-func writeComparison(_ testCase: TestCase, enhanced: CGImage, to directory: URL) {
-    let images = [testCase.reference, testCase.degraded, enhanced]
+func writeComparison(_ testCase: TestCase, outputs: [CGImage], to directory: URL) {
+    let images = [testCase.reference, testCase.degraded] + outputs
     savePNG(sideBySide(images, crop: CGRect(x: 0, y: 0, width: 900, height: 500), magnification: 1),
             to: directory.appendingPathComponent("\(testCase.name).png"))
     savePNG(sideBySide(images, crop: CGRect(x: 30, y: 30, width: 260, height: 130), magnification: 3),
@@ -327,6 +343,7 @@ var imageScale: CGFloat = 1
 var crops: [CGRect] = []
 var benchmarkPaths: [String] = []
 var codecSweep = false
+var modelPath: String?
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -334,6 +351,7 @@ while let argument = arguments.popFirst() {
     case "--sweep": sweep = true
     case "--calibrate": calibrate = true
     case "--codec-sweep": codecSweep = true
+    case "--model": modelPath = arguments.popFirst()
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
@@ -372,6 +390,10 @@ if !benchmarkPaths.isEmpty {
 
 try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
+if let modelPath {
+    restorer = try ModelRestorer(contentsOf: URL(fileURLWithPath: modelPath))
+}
+
 /// Real screenshots have no reference: write original | enhanced crops (in
 /// coordinates of the input image, top left origin) and OCR statistics.
 func evaluateImage(at path: String) {
@@ -382,6 +404,7 @@ func evaluateImage(at path: String) {
 
     let original = scaledOriginal(image, scale: imageScale)
     let output = enhanced(image, params: params, scale: imageScale)
+    let modelOutput = restorer.map { _ in restored(image, scale: imageScale) }
     let name = url.deletingPathExtension().lastPathComponent
     print("\(name) (\(image.width)×\(image.height), scale \(imageScale)), estimated edge width \(estimatedEdgeWidth(image))")
 
@@ -389,16 +412,25 @@ func evaluateImage(at path: String) {
         let before = ocrStatistics(original), after = ocrStatistics(output)
         print(String(format: "  original: %5d characters, mean confidence %.3f", before.characters, before.confidence))
         print(String(format: "  enhanced: %5d characters, mean confidence %.3f", after.characters, after.confidence))
+        if let modelOutput {
+            let restoredStatistics = ocrStatistics(modelOutput.image)
+            print(String(format: "  model:    %5d characters, mean confidence %.3f",
+                         restoredStatistics.characters, restoredStatistics.confidence))
+        }
     }
 
     savePNG(output, to: outputDirectory.appendingPathComponent("\(name)-enhanced.png"))
+    if let modelOutput {
+        savePNG(modelOutput.image, to: outputDirectory.appendingPathComponent("\(name)-model.png"))
+        print(String(format: "  model took %.0f ms", modelOutput.milliseconds))
+    }
     let regions = crops.isEmpty
         ? [CGRect(x: image.width / 4, y: image.height / 4, width: image.width / 4, height: image.height / 8)]
         : crops
     for (index, region) in regions.enumerated() {
         let scaled = CGRect(x: region.minX * imageScale, y: region.minY * imageScale,
                             width: region.width * imageScale, height: region.height * imageScale).integral
-        savePNG(sideBySide([original, output], crop: scaled, magnification: 2),
+        savePNG(sideBySide([original, output] + (modelOutput.map { [$0.image] } ?? []), crop: scaled, magnification: 2),
                 to: outputDirectory.appendingPathComponent("\(name)-crop\(index + 1).png"))
     }
 }
@@ -406,7 +438,7 @@ func evaluateImage(at path: String) {
 if !imagePaths.isEmpty {
     print("params: " + describe(params))
     imagePaths.forEach(evaluateImage)
-    print("images (original | enhanced): \(outputDirectory.path)")
+    print("images (original | enhanced\(restorer == nil ? "" : " | model")): \(outputDirectory.path)")
     exit(0)
 }
 
@@ -488,7 +520,14 @@ if sweep {
         print(testCase.name)
         print("  degraded: " + describe(score(testCase.degraded, testCase, ocr: ocr)))
         print("  enhanced: " + describe(score(output, testCase, ocr: ocr)))
-        writeComparison(testCase, enhanced: output, to: outputDirectory)
+        var outputs = [output]
+        if restorer != nil {
+            let model = restored(testCase.degraded)
+            print("  model:    " + describe(score(model.image, testCase, ocr: ocr))
+                  + String(format: "  (%.0f ms)", model.milliseconds))
+            outputs.append(model.image)
+        }
+        writeComparison(testCase, outputs: outputs, to: outputDirectory)
     }
-    print("comparison images (reference | degraded | enhanced): \(outputDirectory.path)")
+    print("comparison images (reference | degraded | enhanced\(restorer == nil ? "" : " | model")): \(outputDirectory.path)")
 }

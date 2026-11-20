@@ -1,9 +1,13 @@
 """Exports restoration models to Core ML.
 
-    scripts/train.sh export [--variant NAME ...] [--weights FILE] [--size WxH]
+    scripts/train.sh export [--variant NAME ...] [--weights FILE] [--size WxH] [--name NAME]
 
 Without --weights the model is untrained (identity output), which is enough
-to measure speed. Models are written to build/models/<variant>.mlpackage.
+to measure speed. Models are written to build/models/<name>.mlpackage, by
+default named after the variant.
+
+The app and the evaluation tool run the model in square tiles, so a trained
+model is exported with a tile size, e.g. --size 512x512.
 """
 
 import argparse
@@ -29,7 +33,7 @@ class ImageWrapper(nn.Module):
         return torch.clamp(self.model(x), 0, 1) * 255
 
 
-def export(variant: str, weights: pathlib.Path | None, width: int, height: int) -> pathlib.Path:
+def export(variant: str, weights: pathlib.Path | None, width: int, height: int, name: str) -> pathlib.Path:
     model = sharpen_model.make(variant)
     if weights:
         model.load_state_dict(torch.load(weights, map_location="cpu"))
@@ -46,7 +50,7 @@ def export(variant: str, weights: pathlib.Path | None, width: int, height: int) 
         compute_precision=ct.precision.FLOAT16,
         minimum_deployment_target=ct.target.macOS14,
     )
-    out = ROOT / "build" / "models" / f"{variant}.mlpackage"
+    out = ROOT / "build" / "models" / f"{name}.mlpackage"
     out.parent.mkdir(parents=True, exist_ok=True)
     mlmodel.save(str(out))
     return out
@@ -57,14 +61,18 @@ def main() -> None:
     parser.add_argument("--variant", action="append", choices=sorted(sharpen_model.VARIANTS))
     parser.add_argument("--weights", type=pathlib.Path)
     parser.add_argument("--size", default="1760x1176", help="input size WxH, both even")
+    parser.add_argument("--name", help="output name (one variant only)")
     args = parser.parse_args()
 
     width, height = (int(v) for v in args.size.lower().split("x"))
     if width % 2 or height % 2:
         parser.error("width and height must be even")
-    for variant in args.variant or list(sharpen_model.VARIANTS):
+    variants = args.variant or list(sharpen_model.VARIANTS)
+    if args.name and len(variants) > 1:
+        parser.error("--name needs a single --variant")
+    for variant in variants:
         model = sharpen_model.make(variant)
-        path = export(variant, args.weights, width, height)
+        path = export(variant, args.weights, width, height, args.name or variant)
         gflops = sharpen_model.flops_per_pixel(model) * width * height / 1e9
         print(f"{variant:7} {sharpen_model.parameter_count(model):>8,} params "
               f"{gflops:7.1f} GFLOP/frame -> {path.relative_to(ROOT)}")
