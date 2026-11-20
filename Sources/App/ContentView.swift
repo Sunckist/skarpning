@@ -1,90 +1,25 @@
 import SwiftUI
 
+/// The app's only window: a toolbar for choosing the window to enhance and
+/// tuning the result. The enhanced image itself is shown in the overlay on
+/// top of the captured window.
 struct ContentView: View {
     @StateObject private var model = AppModel()
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if let renderer = model.renderer {
-                    if model.overlayEnabled {
-                        message(icon: "square.on.square",
-                                title: "Shown on top of the captured window",
-                                detail: "Clicks go through to the window underneath.\nTurn off Overlay to see the image here again.")
-                    } else {
-                        PreviewView(renderer: renderer)
-                        if model.isCapturing && model.mode == .split {
-                            splitDragArea
-                        }
-                    }
-                } else {
-                    message(icon: "exclamationmark.triangle", title: "Metal is not available on this Mac.")
-                }
-                if model.renderer != nil && !model.isCapturing {
-                    placeholder
-                }
-            }
-            .frame(minWidth: 480, minHeight: 320)
-
-            Divider()
-            toolbar
-        }
-    }
-
-    // MARK: - Preview overlays
-
-    /// Lets the user drag the compare divider anywhere in the preview.
-    private var splitDragArea: some View {
-        GeometryReader { geometry in
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let fraction = value.location.x / max(1, geometry.size.width)
-                            model.splitFraction = min(1, max(0, fraction))
-                        }
-                )
-                .onHover { inside in
-                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                }
-        }
-    }
-
-    private var placeholder: some View {
-        VStack(spacing: 12) {
-            if case .failed(let reason) = model.captureState {
-                message(icon: "exclamationmark.triangle", title: "Capture stopped", detail: reason)
-            } else {
-                message(icon: "rectangle.on.rectangle",
-                        title: "Choose the window that shows the screen share",
-                        detail: "For example the Zoom meeting window or a Slack huddle.")
-            }
-            Button("Choose Window…") { model.chooseWindow() }
-                .controlSize(.large)
-                .keyboardShortcut("o")
-        }
-    }
-
-    // MARK: - Toolbar
-
-    private var toolbar: some View {
         HStack(spacing: 12) {
             Button(model.isCapturing ? "Change Window…" : "Choose Window…") { model.chooseWindow() }
+                .keyboardShortcut("o")
+                .disabled(model.renderer == nil)
             if model.isCapturing {
                 Button("Stop") { model.stopCapture() }
-                Toggle("Overlay", isOn: $model.overlayEnabled)
-                    .toggleStyle(.button)
-                    .help("Show the enhanced image on top of the captured window, like a filter")
             }
 
-            Spacer()
+            status
+                .lineLimit(1)
+                .truncationMode(.tail)
 
-            if model.isCapturing {
-                Text(statusText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            Spacer(minLength: 8)
 
             Picker("View", selection: $model.mode) {
                 ForEach(ViewMode.allCases) { mode in
@@ -94,7 +29,8 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .help("Compare shows the original on the left and the enhanced image on the right. Drag to move the divider.")
+            .help("Compare shows the original on the left and the sharpened image on the right of a divider. Drag its handle to move it.")
+            .disabled(!model.isCapturing)
 
             Button {
                 model.showsTuning.toggle()
@@ -102,32 +38,32 @@ struct ContentView: View {
                 Image(systemName: "slider.horizontal.3")
             }
             .help("Tune the enhancement")
-            .popover(isPresented: $model.showsTuning, arrowEdge: .top) {
+            .disabled(!model.isCapturing)
+            .popover(isPresented: $model.showsTuning, arrowEdge: .bottom) {
                 TuningView(params: $model.params, useModel: $model.useModel, modelStatus: model.modelStatus,
                            measuredEdgeWidth: model.measuredEdgeWidth, reset: model.resetParams)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
+        .frame(minWidth: 640)
     }
 
-    private var statusText: String {
-        let size = model.sourceSize
-        return "\(Int(size.width))×\(Int(size.height)) px · \(Int(model.framesPerSecond)) fps"
-    }
-
-    private func message(icon: String, title: String, detail: String? = nil) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 40))
+    @ViewBuilder
+    private var status: some View {
+        if model.renderer == nil {
+            Label("Metal is not available on this Mac", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
-            Text(title).font(.title3)
-            if let detail {
-                Text(detail).foregroundStyle(.secondary)
-            }
+        } else if model.isCapturing {
+            let size = model.sourceSize
+            Text("\(Int(size.width))×\(Int(size.height)) px · \(Int(model.framesPerSecond)) fps")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        } else if case .failed(let reason) = model.captureState {
+            Label("Capture stopped: \(reason)", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .help(reason)
         }
-        .multilineTextAlignment(.center)
-        .padding()
     }
 }
 

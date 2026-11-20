@@ -10,6 +10,19 @@ final class OverlayController {
     private var window: NSWindow?
     private var view: SurfaceView?
     private var timer: Timer?
+    private let handle = DividerHandle()
+
+    /// Position of the compare divider as a fraction of the width, or nil
+    /// when not comparing. Shows a draggable handle on the divider.
+    var compareFraction: CGFloat? {
+        didSet { track() }
+    }
+
+    /// Called while the divider handle is dragged, with the new fraction.
+    var onDividerDrag: ((CGFloat) -> Void)? {
+        get { handle.onDrag }
+        set { handle.onDrag = newValue }
+    }
 
     /// The captured window, found by matching its position on screen.
     private var targetWindowID: CGWindowID?
@@ -56,6 +69,7 @@ final class OverlayController {
         if let view {
             renderer.detach(from: view)
         }
+        handle.hide()
         window?.orderOut(nil)
         window = nil
         view = nil
@@ -88,12 +102,14 @@ final class OverlayController {
             guard let info = Self.info(of: id), info.isOnScreen else {
                 // Minimized, hidden or on another space.
                 window.orderOut(nil)
+                handle.hide()
                 return
             }
             bounds = info.bounds
         }
         guard let bounds, bounds.width > 1, bounds.height > 1 else {
             window.orderOut(nil)
+            handle.hide()
             return
         }
 
@@ -114,6 +130,12 @@ final class OverlayController {
             // relative to it; keep it on top instead.
             window.level = .floating
             if !window.isVisible { window.orderFront(nil) }
+        }
+
+        if let compareFraction, window.isVisible {
+            handle.show(at: compareFraction, in: window.frame, above: window)
+        } else {
+            handle.hide()
         }
 
         DebugLog.log(every: 1, key: "overlay.track",

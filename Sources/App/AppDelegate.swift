@@ -16,16 +16,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
 
+        // A toolbar-sized window that follows the size of its content.
+        let content = NSHostingView(rootView: ContentView())
+        content.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(origin: .zero, size: content.fittingSize),
+            styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Sharpen"
-        window.contentView = NSHostingView(rootView: ContentView())
-        window.setFrameAutosaveName("SharpenMainWindow")
-        if !window.setFrameUsingName("SharpenMainWindow") {
+        window.contentView = content
+        // Only the position is restored; the size comes from the content.
+        window.setFrameAutosaveName("SharpenToolbarWindow")
+        if !window.setFrameUsingName("SharpenToolbarWindow") {
             window.center()
         }
         window.makeKeyAndOrderFront(nil)
