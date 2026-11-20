@@ -8,6 +8,9 @@ struct ContentView: View {
             ZStack {
                 if let renderer = model.renderer {
                     PreviewView(renderer: renderer)
+                    if model.isCapturing && model.mode == .split {
+                        splitDragArea
+                    }
                 } else {
                     message(icon: "exclamationmark.triangle", title: "Metal is not available on this Mac.")
                 }
@@ -19,6 +22,26 @@ struct ContentView: View {
 
             Divider()
             toolbar
+        }
+    }
+
+    // MARK: - Preview overlays
+
+    /// Lets the user drag the compare divider anywhere in the preview.
+    private var splitDragArea: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let fraction = value.location.x / max(1, geometry.size.width)
+                            model.splitFraction = min(1, max(0, fraction))
+                        }
+                )
+                .onHover { inside in
+                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                }
         }
     }
 
@@ -37,17 +60,41 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Toolbar
+
     private var toolbar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Button(model.isCapturing ? "Change Window…" : "Choose Window…") { model.chooseWindow() }
             if model.isCapturing {
                 Button("Stop") { model.stopCapture() }
             }
+
             Spacer()
+
             if model.isCapturing {
                 Text(statusText)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+
+            Picker("View", selection: $model.mode) {
+                ForEach(ViewMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Compare shows the original on the left and the enhanced image on the right. Drag to move the divider.")
+
+            Button {
+                model.showsTuning.toggle()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .help("Tune the enhancement")
+            .popover(isPresented: $model.showsTuning, arrowEdge: .top) {
+                TuningView(params: $model.params, reset: model.resetParams)
             }
         }
         .padding(.horizontal, 12)
@@ -71,5 +118,51 @@ struct ContentView: View {
         }
         .multilineTextAlignment(.center)
         .padding()
+    }
+}
+
+private struct TuningView: View {
+    @Binding var params: EnhanceParams
+    let reset: () -> Void
+
+    var body: some View {
+        Form {
+            slider("Clean up", value: $params.denoise,
+                   help: "Smooths compression noise while keeping edges.")
+            slider("Crisp edges", value: $params.crispness,
+                   help: "Makes the blurred transitions of text edges steeper.")
+            slider("Sharpen", value: $params.sharpen,
+                   help: "Unsharp masking without halos. Usually not needed with crisp edges.")
+            slider("Color edges", value: $params.colorFix,
+                   help: "Aligns color edges with brightness edges (colored text).")
+            LabeledContent("Detail size") {
+                HStack {
+                    Slider(value: $params.radius, in: 1...6, step: 1)
+                    Text("\(Int(params.radius)) px")
+                        .monospacedDigit()
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+            .help("Window size for clean up and color edges, in captured pixels. Larger for more heavily downscaled shares.")
+
+            HStack {
+                Spacer()
+                Button("Reset to Defaults", action: reset)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 360)
+    }
+
+    private func slider(_ title: String, value: Binding<Double>, help: String) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: 0...1)
+                Text(String(format: "%.2f", value.wrappedValue))
+                    .monospacedDigit()
+                    .frame(width: 36, alignment: .trailing)
+            }
+        }
+        .help(help)
     }
 }
