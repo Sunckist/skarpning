@@ -7,9 +7,15 @@ struct ContentView: View {
         VStack(spacing: 0) {
             ZStack {
                 if let renderer = model.renderer {
-                    PreviewView(renderer: renderer)
-                    if model.isCapturing && model.mode == .split {
-                        splitDragArea
+                    if model.overlayEnabled {
+                        message(icon: "square.on.square",
+                                title: "Shown on top of the captured window",
+                                detail: "Clicks go through to the window underneath.\nTurn off Overlay to see the image here again.")
+                    } else {
+                        PreviewView(renderer: renderer)
+                        if model.isCapturing && model.mode == .split {
+                            splitDragArea
+                        }
                     }
                 } else {
                     message(icon: "exclamationmark.triangle", title: "Metal is not available on this Mac.")
@@ -67,6 +73,9 @@ struct ContentView: View {
             Button(model.isCapturing ? "Change Window…" : "Choose Window…") { model.chooseWindow() }
             if model.isCapturing {
                 Button("Stop") { model.stopCapture() }
+                Toggle("Overlay", isOn: $model.overlayEnabled)
+                    .toggleStyle(.button)
+                    .help("Show the enhanced image on top of the captured window, like a filter")
             }
 
             Spacer()

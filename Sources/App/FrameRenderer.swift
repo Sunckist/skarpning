@@ -31,7 +31,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
     private let lock = NSLock()
     private var latestFrame: CIImage?
-    private weak var view: MTKView?
+    /// The views drawn into: the preview and, in overlay mode, the overlay.
+    private let views = NSHashTable<MTKView>.weakObjects()
 
     // Settings, only touched on the main thread (like `draw(in:)`).
     var params = EnhanceParams.default { didSet { requestRedraw() } }
@@ -58,7 +59,14 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         view.isPaused = true
         view.enableSetNeedsDisplay = true
         view.clearColor = MTLClearColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
-        self.view = view
+        views.add(view)
+    }
+
+    func detach(from view: MTKView) {
+        views.remove(view)
+        if view.delegate === self {
+            view.delegate = nil
+        }
     }
 
     /// Hands over a new frame. May be called from any thread.
@@ -78,7 +86,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
     func requestRedraw() {
         DispatchQueue.main.async { [weak self] in
-            self?.view?.needsDisplay = true
+            self?.views.allObjects.forEach { $0.needsDisplay = true }
         }
     }
 
@@ -103,7 +111,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
         var output = background
         if let frame, frame.extent.width > 0, frame.extent.height > 0 {
-            output = composeFrame(frame, in: drawableSize).composited(over: background)
+            let backingScale = view.window?.backingScaleFactor ?? 2
+            output = composeFrame(frame, in: drawableSize, backingScale: backingScale).composited(over: background)
         }
 
         let destination = CIRenderDestination(
@@ -121,7 +130,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Scales the frame to fit, centers it and applies the view mode.
-    private func composeFrame(_ frame: CIImage, in size: CGSize) -> CIImage {
+    private func composeFrame(_ frame: CIImage, in size: CGSize, backingScale: CGFloat) -> CIImage {
         let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
         let params = self.params.resolved(estimatedEdgeWidth: estimatedEdgeWidth)
 
@@ -142,7 +151,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
             let enhanced = placed(enhancer.enhance(frame, scale: scale, params: params))
             let x = (size.width * splitFraction).rounded()
             let right = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
-            let lineWidth = max(1, (view?.window?.backingScaleFactor ?? 2).rounded())
+            let lineWidth = max(1, backingScale.rounded())
             let divider = CIImage(color: CIColor(red: 1, green: 0.8, blue: 0, alpha: 0.9))
                 .cropped(to: CGRect(x: x - lineWidth / 2, y: 0, width: lineWidth, height: size.height))
             return divider

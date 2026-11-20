@@ -26,7 +26,17 @@ final class AppModel: ObservableObject {
     /// whose macro plugin only ships with full Xcode.
     @Published var showsTuning = false
 
+    /// Show the enhanced image on top of the captured window instead of in
+    /// the preview.
+    @Published var overlayEnabled = false {
+        didSet {
+            guard overlayEnabled != oldValue else { return }
+            if overlayEnabled { overlay?.show() } else { overlay?.hide() }
+        }
+    }
+
     let renderer: FrameRenderer?
+    private let overlay: OverlayController?
     private let capture = WindowCapture()
 
     // Edge width measurement, done on the capture queue about once a second.
@@ -41,6 +51,7 @@ final class AppModel: ObservableObject {
 
     init() {
         renderer = FrameRenderer()
+        overlay = renderer.map(OverlayController.init)
         params = Self.loadParams()
         renderer?.params = params
 
@@ -56,6 +67,9 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        capture.onScreenRect = { [weak self] rect in
+            DispatchQueue.main.async { self?.overlay?.update(screenRect: rect) }
+        }
         capture.onStateChange = { [weak self] state in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -64,6 +78,7 @@ final class AppModel: ObservableObject {
                     self.renderer?.clear()
                     self.sourceSize = .zero
                     self.measuredEdgeWidth = nil
+                    self.overlayEnabled = false
                     self.renderer?.estimatedEdgeWidth = nil
                 }
             }

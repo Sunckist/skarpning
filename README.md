@@ -25,6 +25,11 @@ Click **Choose Window…** and pick the window that shows the screen share. Use
 side; drag in the preview to move the divider. The slider button opens the
 tuning settings.
 
+**Overlay** shows the enhanced image in a borderless, click-through window
+placed exactly on top of the captured window, so it works like a filter
+instead of a copy. The overlay follows the window when it moves, is resized
+or changes stacking order, and is not part of the capture itself.
+
 The app is ad-hoc signed, so macOS may ask for screen recording permission
 again after a rebuild.
 

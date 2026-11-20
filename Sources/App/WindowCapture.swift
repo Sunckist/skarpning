@@ -15,6 +15,10 @@ final class WindowCapture: NSObject {
 
     /// Called for every frame whose content changed.
     var onFrame: ((CIImage) -> Void)?
+    /// Called with the captured window's position on screen (global display
+    /// coordinates in points, origin top left), also for frames without new
+    /// content, so that moving the window is noticed.
+    var onScreenRect: ((CGRect) -> Void)?
     /// Called when the capture state changes.
     var onStateChange: ((State) -> Void)?
 
@@ -123,8 +127,15 @@ extension WindowCapture: SCStreamOutput {
         guard type == .screen, sampleBuffer.isValid,
               let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
-              let info = attachmentsArray.first,
-              let rawStatus = info[.status] as? Int,
+              let info = attachmentsArray.first
+        else { return }
+
+        if let rectValue = info[.screenRect],
+           let screenRect = CGRect(dictionaryRepresentation: rectValue as! CFDictionary) {
+            onScreenRect?(screenRect)
+        }
+
+        guard let rawStatus = info[.status] as? Int,
               SCFrameStatus(rawValue: rawStatus) == .complete,
               let pixelBuffer = sampleBuffer.imageBuffer
         else { return }
