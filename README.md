@@ -32,6 +32,12 @@ borderless, click-through window placed exactly on top of the captured
 window. It follows the window when it moves, is resized or changes stacking
 order, and is not part of the capture itself. **Stop** removes it again.
 
+From macOS 15.2, Sharpen captures the screen area the chosen window covers
+(without its own windows) rather than the window alone: some apps draw the
+shared screen in a separate layer on top of their window, e.g. Slack huddles,
+which a window capture gets as black. This needs the screen recording
+permission.
+
 **Compare** shows the original on the left and the sharpened image on the
 right of a divider, which has a handle on the overlay to drag it;
 **Original** shows the unprocessed capture.

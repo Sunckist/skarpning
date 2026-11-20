@@ -2,8 +2,15 @@ import CoreImage
 import CoreMedia
 import ScreenCaptureKit
 
-/// Captures a single window chosen with the system content sharing picker and
+/// Captures a window chosen with the system content sharing picker and
 /// delivers each changed frame as a `CIImage`.
+///
+/// From macOS 15.2, where the picker tells which window was chosen, the
+/// screen area the window covers is captured (without Sharpen's own windows)
+/// rather than the window alone. Some apps draw content in separate windows
+/// or layers on top of their window, e.g. the shared screen in a Slack
+/// huddle, which a window capture misses. The area follows the window when
+/// it moves or is resized.
 ///
 /// Callbacks are invoked on a private serial queue.
 final class WindowCapture: NSObject {
@@ -26,6 +33,18 @@ final class WindowCapture: NSObject {
     private var stream: SCStream?
     private var configuredSize = CGSize.zero
     private var lastResize = Date.distantPast
+
+    /// What is being captured.
+    private enum Source {
+        /// The window's own content (before macOS 15.2).
+        case window
+        /// The area of `display` that the window covers, in global display
+        /// coordinates (points, origin top left).
+        case area(windowID: CGWindowID, display: SCDisplay, frame: CGRect)
+    }
+    private var source = Source.window
+    /// Follows the window in area capture.
+    private var trackingTimer: DispatchSourceTimer?
 
     private var picker: SCContentSharingPicker { .shared }
 
@@ -55,6 +74,7 @@ final class WindowCapture: NSObject {
     }
 
     func stop() {
+        queue.async { [weak self] in self?.stopTracking() }
         guard let stream else { return }
         self.stream = nil
         stream.stopCapture { _ in }
@@ -64,8 +84,126 @@ final class WindowCapture: NSObject {
 
     // MARK: - Stream setup
 
-    private func start(with filter: SCContentFilter) {
-        let config = makeConfiguration(pixelSize: Self.pixelSize(of: filter))
+    /// Captures the window of `filter` itself.
+    private func captureWindow(_ filter: SCContentFilter) {
+        stopTracking()
+        source = .window
+        run(filter: filter, configuration: makeConfiguration(pixelSize: Self.pixelSize(of: filter)))
+    }
+
+    /// Captures the screen area the window covers, or the window itself if
+    /// the area cannot be set up. Call on `queue`.
+    private func captureArea(of windowID: CGWindowID, fallback: SCContentFilter?) {
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { [weak self] content, error in
+            guard let self else { return }
+            self.queue.async {
+                guard let content, let frame = Self.frame(of: windowID),
+                      let display = Self.display(containing: frame, in: content.displays)
+                else {
+                    DebugLog.log("capture: area capture unavailable (\(error.map { "\($0)" } ?? "window or display not found")), capturing the window")
+                    if let fallback { self.captureWindow(fallback) }
+                    return
+                }
+                // Everything on the display except Sharpen's own windows, so
+                // the overlay does not capture itself.
+                let ownPID = ProcessInfo.processInfo.processIdentifier
+                let filter = SCContentFilter(display: display,
+                                             excludingApplications: content.applications.filter { $0.processID == ownPID },
+                                             exceptingWindows: [])
+                self.source = .area(windowID: windowID, display: display, frame: frame)
+                DebugLog.log("capture: capturing the area \(frame) of display \(display.displayID)")
+                self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter))
+                self.onScreenRect?(frame)
+                self.startTracking()
+            }
+        }
+    }
+
+    private func areaConfiguration(frame: CGRect, display: SCDisplay, filter: SCContentFilter) -> SCStreamConfiguration {
+        let local = frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+            .intersection(CGRect(origin: .zero, size: display.frame.size))
+        let scale = CGFloat(filter.pointPixelScale)
+        let config = makeConfiguration(pixelSize: CGSize(width: max(2, (local.width * scale).rounded()),
+                                                         height: max(2, (local.height * scale).rounded())))
+        config.sourceRect = local
+        lastAreaFilter = filter
+        return config
+    }
+
+    /// The display filter of the current area capture.
+    private var lastAreaFilter: SCContentFilter?
+
+    /// Starts the stream, or switches the running one to `filter`.
+    private func run(filter: SCContentFilter, configuration: SCStreamConfiguration) {
+        if let stream {
+            stream.updateContentFilter(filter) { _ in }
+            stream.updateConfiguration(configuration) { _ in }
+        } else {
+            start(with: filter, configuration: configuration)
+        }
+    }
+
+    // MARK: - Following the window
+
+    private func startTracking() {
+        guard trackingTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        timer.setEventHandler { [weak self] in self?.track() }
+        timer.resume()
+        trackingTimer = timer
+    }
+
+    private func stopTracking() {
+        trackingTimer?.cancel()
+        trackingTimer = nil
+    }
+
+    /// Moves the captured area along with the window.
+    private func track() {
+        guard case .area(let windowID, let display, let frame) = source, stream != nil else { return }
+        guard let current = Self.frame(of: windowID) else {
+            // The window was closed.
+            DebugLog.log("capture: window \(windowID) is gone")
+            stop()
+            return
+        }
+        onScreenRect?(current)
+        guard !Self.roughlyEqual(current, frame) else { return }
+        if display.frame.contains(CGPoint(x: current.midX, y: current.midY)), let filter = lastAreaFilter {
+            source = .area(windowID: windowID, display: display, frame: current)
+            stream?.updateConfiguration(areaConfiguration(frame: current, display: display, filter: filter)) { _ in }
+        } else {
+            // Moved to another display.
+            source = .area(windowID: windowID, display: display, frame: current)
+            captureArea(of: windowID, fallback: nil)
+        }
+    }
+
+    /// The window's frame in global display coordinates (points, origin top left).
+    private static func frame(of windowID: CGWindowID) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let bounds = list.first?[kCGWindowBounds as String]
+        else { return nil }
+        return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
+    }
+
+    /// The display that contains most of `frame`.
+    private static func display(containing frame: CGRect, in displays: [SCDisplay]) -> SCDisplay? {
+        displays.max { a, b in
+            let areaA = a.frame.intersection(frame), areaB = b.frame.intersection(frame)
+            return areaA.width * areaA.height < areaB.width * areaB.height
+        }
+    }
+
+    private static func roughlyEqual(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5
+            && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
+    }
+
+    // MARK: - Stream
+
+    private func start(with filter: SCContentFilter, configuration config: SCStreamConfiguration) {
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -130,7 +268,11 @@ extension WindowCapture: SCStreamOutput {
               let info = attachmentsArray.first
         else { return }
 
-        if let rectValue = info[.screenRect],
+        let isWindowCapture: Bool
+        if case .window = source { isWindowCapture = true } else { isWindowCapture = false }
+
+        // In area capture, the tracking timer reports the window's position.
+        if isWindowCapture, let rectValue = info[.screenRect],
            let screenRect = CGRect(dictionaryRepresentation: rectValue as! CFDictionary) {
             onScreenRect?(screenRect)
         }
@@ -155,7 +297,7 @@ extension WindowCapture: SCStreamOutput {
 
         // The window content may not fill the whole buffer (e.g. right after
         // the window was resized). Crop to the content and ask for a new size.
-        if let rectValue = info[.contentRect],
+        if isWindowCapture, let rectValue = info[.contentRect],
            let contentRect = CGRect(dictionaryRepresentation: rectValue as! CFDictionary),
            let scaleFactor = info[.scaleFactor] as? CGFloat,
            let contentScale = info[.contentScale] as? CGFloat,
@@ -206,6 +348,7 @@ extension WindowCapture: SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         guard stream === self.stream else { return }
         self.stream = nil
+        queue.async { [weak self] in self?.stopTracking() }
         onStateChange?(.failed(error.localizedDescription))
     }
 }
@@ -222,12 +365,10 @@ extension WindowCapture: SCContentSharingPickerObserver {
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
         queue.async { [weak self] in
             guard let self else { return }
-            if let current = self.stream {
-                let config = self.makeConfiguration(pixelSize: Self.pixelSize(of: filter))
-                current.updateContentFilter(filter) { _ in }
-                current.updateConfiguration(config) { _ in }
+            if #available(macOS 15.2, *), let window = filter.includedWindows.first {
+                self.captureArea(of: window.windowID, fallback: filter)
             } else {
-                self.start(with: filter)
+                self.captureWindow(filter)
             }
         }
     }
