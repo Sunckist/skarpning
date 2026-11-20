@@ -91,18 +91,20 @@ def to_ycc(image: torch.Tensor) -> torch.Tensor:
     return torch.einsum("cd,nd...->nc...", _YCC.to(image.device), image)
 
 
-def charbonnier(a: torch.Tensor, b: torch.Tensor, eps: float = 1e-3) -> torch.Tensor:
-    return torch.sqrt((a - b) ** 2 + eps * eps).mean()
-
-
 def loss_fn(output: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Squared error in luma, chroma (weighted lower) and luma gradients.
+
+    Squared error rather than L1: an L1 loss barely moves away from the
+    input, since for blurred text on a mostly flat background the median
+    target is close to the blurred input itself.
+    """
     out, tgt = to_ycc(output), to_ycc(target)
-    luma = charbonnier(out[:, :1], tgt[:, :1])
-    chroma = charbonnier(out[:, 1:], tgt[:, 1:])
+    luma = F.mse_loss(out[:, :1], tgt[:, :1])
+    chroma = F.mse_loss(out[:, 1:], tgt[:, 1:])
     # Edges: differences between neighbors in luma, so that soft or
     # misplaced edges cost more than a slightly wrong flat area.
-    dx = charbonnier(out[:, :1, :, 1:] - out[:, :1, :, :-1], tgt[:, :1, :, 1:] - tgt[:, :1, :, :-1])
-    dy = charbonnier(out[:, :1, 1:, :] - out[:, :1, :-1, :], tgt[:, :1, 1:, :] - tgt[:, :1, :-1, :])
+    dx = F.mse_loss(out[:, :1, :, 1:] - out[:, :1, :, :-1], tgt[:, :1, :, 1:] - tgt[:, :1, :, :-1])
+    dy = F.mse_loss(out[:, :1, 1:, :] - out[:, :1, :-1, :], tgt[:, :1, 1:, :] - tgt[:, :1, :-1, :])
     return luma + 0.5 * chroma + 0.5 * (dx + dy)
 
 
@@ -133,9 +135,9 @@ def main() -> None:
     parser.add_argument("--batch-images", type=int, default=4)
     parser.add_argument("--crops-per-image", type=int, default=8)
     parser.add_argument("--crop", type=int, default=192)
-    parser.add_argument("--lr", type=float, default=2e-3)
+    parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--validate-every", type=int, default=2000)
+    parser.add_argument("--validate-every", type=int, default=1000)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
@@ -189,13 +191,13 @@ def main() -> None:
 
             if step % 200 == 0:
                 rate = step / (time.time() - started)
-                print(f"step {step}/{args.steps}  loss {running:.4f}  lr {scheduler.get_last_lr()[0]:.2e}  "
+                print(f"step {step}/{args.steps}  loss {running:.6f}  lr {scheduler.get_last_lr()[0]:.2e}  "
                       f"{rate:.1f} steps/s", flush=True)
             if step % args.validate_every == 0 or step == args.steps:
                 before, after = validate(model, val_loader, device)
                 is_best = after > best
                 best = max(best, after)
-                print(f"validation: input {before:.2f} dB -> output {after:.2f} dB"
+                print(f"validation: input {before:.3f} dB -> output {after:.3f} dB"
                       f"{'  (best)' if is_best else ''}", flush=True)
                 with log_path.open("a") as log:
                     log.write(json.dumps({"step": step, "loss": running, "input_psnr": before,
