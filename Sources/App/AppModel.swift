@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreImage
 import Foundation
@@ -8,6 +9,24 @@ final class AppModel: ObservableObject {
     @Published private(set) var captureState: WindowCapture.State = .idle
     @Published private(set) var sourceSize: CGSize = .zero
     @Published private(set) var framesPerSecond: Double = 0
+
+    /// Started with --developer (or SHARPEN_DEVELOPER=1): the control panel
+    /// offers Original, Compare and Sharpened instead of an on/off switch.
+    static let isDeveloperMode = CommandLine.arguments.contains("--developer")
+        || ProcessInfo.processInfo.environment["SHARPEN_DEVELOPER"] != nil
+
+    /// The on/off switch: sharpened or original.
+    var isSharpening: Bool {
+        get { mode != .original }
+        set { mode = newValue ? .sharpened : .original }
+    }
+
+    /// A problem to show in the control panel, if any.
+    var warning: String? {
+        if case .unavailable(let reason) = modelStatus { return reason }
+        if renderer == nil { return "Metal finns inte på den här datorn" }
+        return nil
+    }
 
     @Published var mode: ViewMode = .sharpened {
         didSet {
@@ -53,6 +72,7 @@ final class AppModel: ObservableObject {
     init() {
         renderer = FrameRenderer()
         overlay = renderer.map(OverlayController.init)
+        overlay?.controlPanel = ControlPanel(model: self)
         overlay?.onDividerDrag = { [weak self] fraction in self?.splitFraction = fraction }
         loadModel()
 
@@ -76,14 +96,21 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.captureState = state
-                if state == .capturing {
+                switch state {
+                case .capturing:
                     // The sharpened image is shown on top of the captured window.
                     self.mode = .sharpened
                     self.overlay?.show()
-                } else {
+                case .idle:
+                    // The window was closed: nothing left to sharpen.
+                    NSApp.terminate(nil)
+                case .failed(let reason):
                     self.overlay?.hide()
-                    self.renderer?.clear()
-                    self.sourceSize = .zero
+                    let alert = NSAlert()
+                    alert.messageText = "Skärpning! kunde inte fånga fönstret"
+                    alert.informativeText = reason
+                    alert.runModal()
+                    NSApp.terminate(nil)
                 }
             }
         }
@@ -97,8 +124,21 @@ final class AppModel: ObservableObject {
 
     var isCapturing: Bool { captureState == .capturing }
 
+    private var picker: WindowPicker?
+
+    /// Lets the user click the window to sharpen; quits if cancelled.
     func chooseWindow() {
-        capture.presentPicker()
+        let picker = WindowPicker()
+        picker.onFinish = { [weak self] windowID in
+            self?.picker = nil
+            guard let windowID else {
+                NSApp.terminate(nil)
+                return
+            }
+            self?.capture.capture(windowID: windowID)
+        }
+        self.picker = picker
+        picker.show()
     }
 
     func stopCapture() {

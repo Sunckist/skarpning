@@ -2,15 +2,14 @@ import CoreImage
 import CoreMedia
 import ScreenCaptureKit
 
-/// Captures a window chosen with the system content sharing picker and
-/// delivers each changed frame as a `CIImage`.
+/// Captures the screen area a window covers and delivers each changed frame
+/// as a `CIImage`.
 ///
-/// From macOS 15.2, where the picker tells which window was chosen, the
-/// screen area the window covers is captured (without Sharpen's own windows)
-/// rather than the window alone. Some apps draw content in separate windows
-/// or layers on top of their window, e.g. the shared screen in a Slack
-/// huddle, which a window capture misses. The area follows the window when
-/// it moves or is resized.
+/// The area is captured (without Skärpning!'s own windows) rather than the
+/// window alone: some apps draw content in separate windows or layers on top
+/// of their window, e.g. the shared screen in a Slack huddle, which a window
+/// capture misses. The area follows the window when it moves, is resized,
+/// changes display or closes.
 ///
 /// Callbacks are invoked on a private serial queue.
 final class WindowCapture: NSObject {
@@ -31,46 +30,21 @@ final class WindowCapture: NSObject {
 
     private let queue = DispatchQueue(label: "sharpen.capture", qos: .userInteractive)
     private var stream: SCStream?
-    private var configuredSize = CGSize.zero
-    private var lastResize = Date.distantPast
 
-    /// What is being captured.
-    private enum Source {
-        /// The window's own content (before macOS 15.2).
-        case window
-        /// The area of `display` that the window covers, in global display
-        /// coordinates (points, origin top left).
-        case area(windowID: CGWindowID, display: SCDisplay, frame: CGRect)
+    /// What is being captured: the area of `display` that the window covers,
+    /// in global display coordinates (points, origin top left).
+    private struct Source {
+        var windowID: CGWindowID
+        var display: SCDisplay
+        var frame: CGRect
     }
-    private var source = Source.window
-    /// Follows the window in area capture.
+    private var source: Source?
+    /// Follows the window.
     private var trackingTimer: DispatchSourceTimer?
 
-    private var picker: SCContentSharingPicker { .shared }
-
-    override init() {
-        super.init()
-        var config = SCContentSharingPickerConfiguration()
-        config.allowedPickerModes = [.singleWindow]
-        if let bundleID = Bundle.main.bundleIdentifier {
-            config.excludedBundleIDs = [bundleID]
-        }
-        picker.defaultConfiguration = config
-        picker.maximumStreamCount = 1
-        picker.add(self)
-    }
-
-    deinit {
-        picker.remove(self)
-    }
-
-    func presentPicker() {
-        picker.isActive = true
-        if let stream {
-            picker.present(for: stream, using: .window)
-        } else {
-            picker.present(using: .window)
-        }
+    /// Starts capturing the area of the window with this ID.
+    func capture(windowID: CGWindowID) {
+        queue.async { [weak self] in self?.captureArea(of: windowID) }
     }
 
     func stop() {
@@ -78,30 +52,22 @@ final class WindowCapture: NSObject {
         guard let stream else { return }
         self.stream = nil
         stream.stopCapture { _ in }
-        picker.isActive = false
         onStateChange?(.idle)
     }
 
     // MARK: - Stream setup
 
-    /// Captures the window of `filter` itself.
-    private func captureWindow(_ filter: SCContentFilter) {
-        stopTracking()
-        source = .window
-        run(filter: filter, configuration: makeConfiguration(pixelSize: Self.pixelSize(of: filter)))
-    }
-
-    /// Captures the screen area the window covers, or the window itself if
-    /// the area cannot be set up. Call on `queue`.
-    private func captureArea(of windowID: CGWindowID, fallback: SCContentFilter?) {
+    /// Captures the screen area the window covers. Call on `queue`.
+    private func captureArea(of windowID: CGWindowID) {
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { [weak self] content, error in
             guard let self else { return }
             self.queue.async {
                 guard let content, let frame = Self.frame(of: windowID),
                       let display = Self.display(containing: frame, in: content.displays)
                 else {
-                    DebugLog.log("capture: area capture unavailable (\(error.map { "\($0)" } ?? "window or display not found")), capturing the window")
-                    if let fallback { self.captureWindow(fallback) }
+                    let reason = error?.localizedDescription ?? "Fönstret eller skärmen hittades inte"
+                    DebugLog.log("capture: cannot capture window \(windowID): \(reason)")
+                    self.onStateChange?(.failed(reason))
                     return
                 }
                 // Everything on the display except Sharpen's own windows, so
@@ -110,7 +76,7 @@ final class WindowCapture: NSObject {
                 let filter = SCContentFilter(display: display,
                                              excludingApplications: content.applications.filter { $0.processID == ownPID },
                                              exceptingWindows: [])
-                self.source = .area(windowID: windowID, display: display, frame: frame)
+                self.source = Source(windowID: windowID, display: display, frame: frame)
                 DebugLog.log("capture: capturing the area \(frame) of display \(display.displayID)")
                 self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter))
                 self.onScreenRect?(frame)
@@ -166,7 +132,8 @@ final class WindowCapture: NSObject {
 
     /// Moves the captured area along with the window.
     private func track() {
-        guard case .area(let windowID, let display, let frame) = source, stream != nil else { return }
+        guard let source, stream != nil else { return }
+        let windowID = source.windowID, display = source.display, frame = source.frame
         guard let current = Self.frame(of: windowID) else {
             // The window was closed.
             DebugLog.log("capture: window \(windowID) is gone")
@@ -176,12 +143,12 @@ final class WindowCapture: NSObject {
         onScreenRect?(current)
         guard !Self.roughlyEqual(current, frame) else { return }
         if display.frame.contains(CGPoint(x: current.midX, y: current.midY)), let filter = lastAreaFilter {
-            source = .area(windowID: windowID, display: display, frame: current)
+            self.source = Source(windowID: windowID, display: display, frame: current)
             stream?.updateConfiguration(areaConfiguration(frame: current, display: display, filter: filter)) { _ in }
         } else {
             // Moved to another display.
-            source = .area(windowID: windowID, display: display, frame: current)
-            captureArea(of: windowID, fallback: nil)
+            self.source = Source(windowID: windowID, display: display, frame: current)
+            captureArea(of: windowID)
         }
     }
 
@@ -229,7 +196,6 @@ final class WindowCapture: NSObject {
     }
 
     private func makeConfiguration(pixelSize: CGSize) -> SCStreamConfiguration {
-        configuredSize = pixelSize
         let config = SCStreamConfiguration()
         config.width = Int(pixelSize.width)
         config.height = Int(pixelSize.height)
@@ -243,24 +209,6 @@ final class WindowCapture: NSObject {
         config.captureResolution = .best
         return config
     }
-
-    private static func pixelSize(of filter: SCContentFilter) -> CGSize {
-        let scale = CGFloat(filter.pointPixelScale)
-        return CGSize(width: max(2, (filter.contentRect.width * scale).rounded()),
-                      height: max(2, (filter.contentRect.height * scale).rounded()))
-    }
-
-    /// Re-configures the stream when the captured window has been resized, so
-    /// frames always have the window's native pixel size.
-    private func resizeIfNeeded(nativeSize: CGSize) {
-        guard let stream,
-              abs(nativeSize.width - configuredSize.width) > 2 || abs(nativeSize.height - configuredSize.height) > 2,
-              Date().timeIntervalSince(lastResize) > 0.25
-        else { return }
-        lastResize = Date()
-        let size = CGSize(width: max(2, nativeSize.width.rounded()), height: max(2, nativeSize.height.rounded()))
-        stream.updateConfiguration(makeConfiguration(pixelSize: size)) { _ in }
-    }
 }
 
 // MARK: - SCStreamOutput
@@ -272,15 +220,6 @@ extension WindowCapture: SCStreamOutput {
                 as? [[SCStreamFrameInfo: Any]],
               let info = attachmentsArray.first
         else { return }
-
-        let isWindowCapture: Bool
-        if case .window = source { isWindowCapture = true } else { isWindowCapture = false }
-
-        // In area capture, the tracking timer reports the window's position.
-        if isWindowCapture, let rectValue = info[.screenRect],
-           let screenRect = CGRect(dictionaryRepresentation: rectValue as! CFDictionary) {
-            onScreenRect?(screenRect)
-        }
 
         guard let rawStatus = info[.status] as? Int,
               SCFrameStatus(rawValue: rawStatus) == .complete,
@@ -311,26 +250,6 @@ extension WindowCapture: SCStreamOutput {
         var image = CIImage(cvPixelBuffer: pixelBuffer, options: [.colorSpace: Self.sRGB])
         image = image.settingAlphaOne(in: image.extent)
         image = colorLock.stabilized(image, buffer: pixelBuffer)
-
-        // The window content may not fill the whole buffer (e.g. right after
-        // the window was resized). Crop to the content and ask for a new size.
-        if isWindowCapture, let rectValue = info[.contentRect],
-           let contentRect = CGRect(dictionaryRepresentation: rectValue as! CFDictionary),
-           let scaleFactor = info[.scaleFactor] as? CGFloat,
-           let contentScale = info[.contentScale] as? CGFloat,
-           contentScale > 0 {
-            let extent = image.extent
-            let width = min(extent.width, (contentRect.width * scaleFactor).rounded())
-            let height = min(extent.height, (contentRect.height * scaleFactor).rounded())
-            if width >= 2, height >= 2, width < extent.width - 1 || height < extent.height - 1 {
-                // CIImage has its origin in the lower left corner.
-                let crop = CGRect(x: 0, y: extent.height - height, width: width, height: height)
-                image = image.cropped(to: crop)
-                    .transformed(by: CGAffineTransform(translationX: 0, y: -crop.minY))
-            }
-            resizeIfNeeded(nativeSize: CGSize(width: contentRect.width * scaleFactor / contentScale,
-                                              height: contentRect.height * scaleFactor / contentScale))
-        }
 
         onFrame?(image)
     }
@@ -369,32 +288,6 @@ extension WindowCapture: SCStreamDelegate {
         onStateChange?(.failed(error.localizedDescription))
     }
 }
-
-// MARK: - SCContentSharingPickerObserver
-
-extension WindowCapture: SCContentSharingPickerObserver {
-    func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        if self.stream == nil {
-            picker.isActive = false
-        }
-    }
-
-    func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            if #available(macOS 15.2, *), let window = filter.includedWindows.first {
-                self.captureArea(of: window.windowID, fallback: filter)
-            } else {
-                self.captureWindow(filter)
-            }
-        }
-    }
-
-    func contentSharingPickerStartDidFailWithError(_ error: Error) {
-        onStateChange?(.failed(error.localizedDescription))
-    }
-}
-
 
 /// Cancels slight shifts of the whole image's color between frames.
 ///

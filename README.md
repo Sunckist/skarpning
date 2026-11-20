@@ -28,21 +28,25 @@ app prefers the file in `build/models` itself and reloads it when it
 changes, so a newly exported model is picked up without a rebuild or
 restart.
 
-The app's window is just a toolbar. Click **Välj fönster…** and pick the
-window that shows the screen share. The sharpened image is then shown in a
-borderless, click-through window placed exactly on top of the captured
-window. It follows the window when it moves, is resized or changes stacking
-order, and is not part of the capture itself. **Stoppa** removes it again.
+The app has no window of its own. It starts with a window picker like
+macOS's own: click the window that shows the screen share, or press Escape
+to quit. The sharpened image
+is then shown in a borderless, click-through window placed exactly on top
+of the captured window, which follows the window when it moves, is resized
+or changes stacking order, and is not part of the capture itself. A small
+panel docked at the top of the window has a switch between sharpened and
+original, and × to quit. Cancelling the picker or closing the window also
+quits.
 
-From macOS 15.2, the app captures the screen area the chosen window covers
-(without its own windows) rather than the window alone: some apps draw the
-shared screen in a separate layer on top of their window, e.g. Slack huddles,
-which a window capture gets as black. This needs the screen recording
-permission.
+The app captures the screen area the chosen window covers (without its own
+windows) rather than the window alone: some apps draw the shared screen in a
+separate layer on top of their window, e.g. Slack huddles, which a window
+capture gets as black. This needs the screen recording permission.
 
+Started with `--developer` (`open build/Skärpning.app --args --developer`)
+the panel offers **Original**, **Jämför** and **Skärpning!** instead:
 **Jämför** shows the original on the left and the sharpened image on the
-right of a divider, which can be dragged on the overlay;
-**Original** shows the unprocessed capture.
+right of a divider, which can be dragged on the overlay.
 
 macOS ties the screen recording permission to the app's signature. Run
 `scripts/make-signing-identity.sh` once to create a self-signed "Sharpen
