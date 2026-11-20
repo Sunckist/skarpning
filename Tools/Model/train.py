@@ -155,7 +155,10 @@ def main() -> None:
     val = ScreenPairs(args.data / "val", 256, 2, validation=True)
     train_loader = DataLoader(train, batch_size=args.batch_images, shuffle=True, num_workers=args.workers,
                               collate_fn=collate, persistent_workers=args.workers > 0, drop_last=True)
-    val_loader = DataLoader(val, batch_size=8, num_workers=args.workers, collate_fn=collate)
+    # Persistent: starting new worker processes for every validation leaked
+    # file descriptors until "Too many open files" after about 50 of them.
+    val_loader = DataLoader(val, batch_size=8, num_workers=min(args.workers, 4), collate_fn=collate,
+                            persistent_workers=args.workers > 0)
     print(f"{len(train)} training and {len(val)} validation screens")
 
     model = sharpen_model.make(args.variant).to(device)
