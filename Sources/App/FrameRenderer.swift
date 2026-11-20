@@ -1,34 +1,49 @@
 import CoreImage
 import MetalKit
 
-/// Draws the most recent captured frame into an `MTKView`, scaled to fit.
+enum ViewMode: String, CaseIterable, Identifiable {
+    case enhanced
+    case split
+    case original
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .enhanced: "Enhanced"
+        case .split: "Compare"
+        case .original: "Original"
+        }
+    }
+}
+
+/// Draws the most recent captured frame into an `MTKView`, scaled to fit and
+/// enhanced according to the current settings.
 ///
 /// Rendering is on demand: the view only redraws when a new frame arrives or
-/// the view changes.
+/// a setting or the view size changes.
 final class FrameRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let enhancer = Enhancer()
 
     private let lock = NSLock()
     private var latestFrame: CIImage?
     private weak var view: MTKView?
 
-    /// Turns the captured frame into the displayed image for a given scale.
-    var process: (CIImage, CGFloat) -> CIImage = { image, scale in
-        ImageScaling.lanczos(image, scale: scale)
-    }
+    // Settings, only touched on the main thread (like `draw(in:)`).
+    var params = EnhanceParams.default { didSet { requestRedraw() } }
+    var mode = ViewMode.enhanced { didSet { requestRedraw() } }
+    /// Position of the compare divider as a fraction of the view width.
+    var splitFraction: CGFloat = 0.5 { didSet { requestRedraw() } }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
-        self.ciContext = CIContext(mtlCommandQueue: queue, options: [
-            .workingColorSpace: colorSpace,
-            .workingFormat: CIFormat.RGBAh,
-            .cacheIntermediates: false,
-        ])
+        self.ciContext = CIContext(mtlCommandQueue: queue, options: Enhancer.contextOptions)
         super.init()
     }
 
@@ -86,14 +101,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
         var output = background
         if let frame, frame.extent.width > 0, frame.extent.height > 0 {
-            let scale = min(drawableSize.width / frame.extent.width,
-                            drawableSize.height / frame.extent.height)
-            let processed = process(frame, scale)
-            let offset = CGPoint(x: ((drawableSize.width - processed.extent.width) / 2).rounded(),
-                                 y: ((drawableSize.height - processed.extent.height) / 2).rounded())
-            output = processed
-                .transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
-                .composited(over: background)
+            output = composeFrame(frame, in: drawableSize).composited(over: background)
         }
 
         let destination = CIRenderDestination(
@@ -108,5 +116,35 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
         commandBuffer.commit()
+    }
+
+    /// Scales the frame to fit, centers it and applies the view mode.
+    private func composeFrame(_ frame: CIImage, in size: CGSize) -> CIImage {
+        let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
+
+        func placed(_ image: CIImage) -> CIImage {
+            let offset = CGPoint(x: ((size.width - image.extent.width) / 2).rounded(),
+                                 y: ((size.height - image.extent.height) / 2).rounded())
+            return image.transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
+        }
+
+        switch mode {
+        case .original:
+            return placed(ImageScaling.lanczos(frame, scale: scale))
+        case .enhanced:
+            return placed(enhancer.enhance(frame, scale: scale, params: params))
+        case .split:
+            // Original on the left, enhanced on the right of the divider.
+            let original = placed(ImageScaling.lanczos(frame, scale: scale))
+            let enhanced = placed(enhancer.enhance(frame, scale: scale, params: params))
+            let x = (size.width * splitFraction).rounded()
+            let right = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
+            let lineWidth = max(1, (view?.window?.backingScaleFactor ?? 2).rounded())
+            let divider = CIImage(color: CIColor(red: 1, green: 0.8, blue: 0, alpha: 0.9))
+                .cropped(to: CGRect(x: x - lineWidth / 2, y: 0, width: lineWidth, height: size.height))
+            return divider
+                .composited(over: enhanced.cropped(to: right))
+                .composited(over: original)
+        }
     }
 }
