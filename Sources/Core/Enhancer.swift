@@ -4,16 +4,18 @@ import CoreImage.CIFilterBuiltins
 /// Tuning parameters for `Enhancer`. All strengths are in 0...1.
 struct EnhanceParams: Equatable, Codable {
     /// Realigns color edges with luma edges (undoes 4:2:0 chroma blur).
-    var colorFix: Double = 0.8
+    var colorFix: Double = 0.75
     /// Edge-preserving smoothing of luma (removes compression noise).
-    var denoise: Double = 0.4
+    var denoise: Double = 1.0
     /// Steepens the transitions of text edges within the local min/max range.
-    var crispness: Double = 0.5
+    var crispness: Double = 0.7
     /// Halo-free unsharp masking of luma.
-    var sharpen: Double = 0.3
+    var sharpen: Double = 0
     /// Window radius in captured pixels for color fix and denoise.
-    var radius: Double = 2
+    var radius: Double = 3
 
+    /// Chosen with `scripts/eval.sh --sweep`: best edge similarity (GMSD)
+    /// without making OCR worse. Sharpening on top of crisp edges only hurt.
     static let `default` = EnhanceParams()
 }
 
