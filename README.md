@@ -18,8 +18,8 @@ of the meeting window, like a filter. The user interface is in Swedish.
 ## Build and run
 
 ```sh
-scripts/build.sh          # release build -> build/Skärpning.app
-open build/Skärpning.app
+scripts/build.sh          # release build -> build/Skaerpning.app
+open build/Skaerpning.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
@@ -43,7 +43,7 @@ windows) rather than the window alone: some apps draw the shared screen in a
 separate layer on top of their window, e.g. Slack huddles, which a window
 capture gets as black. This needs the screen recording permission.
 
-Started with `--developer` (`open build/Skärpning.app --args --developer`)
+Started with `--developer` (`open build/Skaerpning.app --args --developer`)
 the panel offers **Original**, **Jämför** and **Skärpning!** instead:
 **Jämför** shows the original on the left and the sharpened image on the
 right of a divider, which can be dragged on the overlay.
@@ -58,7 +58,7 @@ To diagnose capture, model or overlay problems, start the binary with debug
 logging:
 
 ```sh
-SHARPEN_DEBUG=1 build/Skärpning.app/Contents/MacOS/Sharpen
+SHARPEN_DEBUG=1 build/Skaerpning.app/Contents/MacOS/Sharpen
 ```
 
 It logs captured frames, restoration times, draws and the overlay position,
