@@ -45,8 +45,15 @@ if [[ -d build/models/Restoration.mlpackage ]]; then
   cp -R build/models/Restoration.mlpackage "$APP/Contents/Resources/"
 fi
 
-# Ad-hoc signature. Without a stable signing identity macOS may ask for the
-# screen recording permission again after a rebuild.
-codesign --force --sign - "$APP" >/dev/null
+# macOS ties the screen recording permission to the code signature. With
+# the identity from scripts/make-signing-identity.sh it survives rebuilds;
+# an ad-hoc signature changes with every build.
+IDENTITY="Sharpen Development"
+if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+  codesign --force --sign "$IDENTITY" "$APP" >/dev/null
+else
+  echo "note: no '$IDENTITY' certificate, signing ad hoc (see scripts/make-signing-identity.sh)" >&2
+  codesign --force --sign - "$APP" >/dev/null
+fi
 
 echo "Built $APP ($CONFIG)"

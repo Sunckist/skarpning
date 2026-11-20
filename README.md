@@ -44,8 +44,11 @@ permission.
 right of a divider, which has a handle on the overlay to drag it;
 **Original** shows the unprocessed capture.
 
-The app is ad-hoc signed, so macOS may ask for screen recording permission
-again after a rebuild.
+macOS ties the screen recording permission to the app's signature. Run
+`scripts/make-signing-identity.sh` once to create a self-signed "Sharpen
+Development" certificate in the login keychain; `scripts/build.sh` signs with
+it, so the permission survives rebuilds. Without it the app is signed ad hoc
+and macOS asks again after every build.
 
 To diagnose capture, model or overlay problems, start the binary with debug
 logging:
