@@ -11,7 +11,7 @@ final class ControlPanel {
     init(model: AppModel) {
         content = NSHostingView(rootView: ControlPanelView(model: model))
         content.sizingOptions = [.intrinsicContentSize]
-        // Non-activating, so that using it does not bring Skärpning! in
+        // Non-activating, so that using it does not bring Skaerpning! in
         // front of the meeting app.
         panel = NSPanel(contentRect: CGRect(origin: .zero, size: content.fittingSize),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -63,7 +63,7 @@ struct ControlPanelView: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 5) {
-                Text("Skärpning!")
+                Text("Skaerpning!")
                     .font(.callout.weight(.semibold))
                 Image(nsImage: AppIcon.symbol(pointSize: 12, color: .labelColor))
             }

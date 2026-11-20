@@ -16,7 +16,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original"
         case .split: "Jämför"
-        case .sharpened: "Skärpning!"
+        case .sharpened: "Skaerpning!"
         }
     }
 }

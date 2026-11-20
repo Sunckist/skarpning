@@ -1,7 +1,7 @@
 import AppKit
 
 /// Lets the user click the window to sharpen, like macOS's own window picker:
-/// the window under the mouse is highlighted with a "Skärpning!" button in
+/// the window under the mouse is highlighted with a "Skaerpning!" button in
 /// its middle, a click anywhere in it chooses it, and Escape cancels.
 ///
 /// Every screen gets a transparent panel on top of everything that takes the
@@ -162,10 +162,10 @@ private final class PickerView: NSView {
         }
     }
 
-    /// "Skärpning!" and the app's symbol in the middle of the window, like the
+    /// "Skaerpning!" and the app's symbol in the middle of the window, like the
     /// button in macOS's picker.
     private func drawButton(in rect: CGRect) {
-        let title = NSAttributedString(string: "Skärpning!", attributes: [
+        let title = NSAttributedString(string: "Skaerpning!", attributes: [
             .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
             .foregroundColor: NSColor.white,
         ])
