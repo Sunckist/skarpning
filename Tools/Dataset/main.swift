@@ -36,6 +36,7 @@ while let argument = arguments.popFirst() {
 
 try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 ScreenGenerator.registerFonts(in: URL(fileURLWithPath: "build/fonts"))
+ScreenGenerator.prepareSymbols()
 
 struct Sample: Codable {
     var index: Int
@@ -60,7 +61,10 @@ func makeSample(_ index: Int) -> Sample? {
     let window = CGSize(width: CGFloat(Int.random(in: 384...720, using: &random) * 2),
                         height: CGFloat(Int.random(in: 240...480, using: &random) * 2))
     let renderScale = random.pick([1.0, 1.0, 1.25, 1.5, 2.0, 2.0, 2.5])
-    let scale = random.logUniform(0.3...1.0)
+    // Size of the sent video relative to the window. Mostly smaller (the
+    // receiver scales it up), but the receiver may also show it smaller
+    // than it was sent, e.g. a full screen share in a small window.
+    let scale = random.chance(0.7) ? random.logUniform(0.3...1.0) : random.logUniform(1.0...2.2)
     let quality = Double.random(in: 0.1...0.65, using: &random)
     let sent = sentSize(for: window, scale: scale)
 

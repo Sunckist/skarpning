@@ -352,8 +352,19 @@ struct TextGenerator {
         return lines
     }
 
+    mutating func url() -> String {
+        random.pick(["http://localhost:\(Int.random(in: 3000...9000, using: &random))", "https://\(word()).\(word()).com",
+                     "http://0.0.0.0:\(Int.random(in: 3000...9000, using: &random))", "https://github.com/\(word())/\(word())"])
+            + (random.chance(0.6) ? "/" + (0..<Int.random(in: 1...3, using: &random)).map { _ in word() }.joined(separator: "/") : "")
+    }
+
     mutating func logLine() -> TokenLine {
-        let level = random.pick(["INFO ", "INFO ", "DEBUG", "WARN ", "ERROR"])
+        if random.chance(0.12) {
+            // JVM-style warnings: "WARNING: ..."
+            return [Token(text: random.pick(["WARNING: ", "SEVERE: ", "NOTE: ", "ERROR: "]), role: .function),
+                    Token(text: String(sentence(words: Int.random(in: 4...12, using: &random)).dropLast()), role: .plain)]
+        }
+        let level = random.pick(["INFO ", "INFO ", "DEBUG", "WARN ", "ERROR", "TRACE", "WARNING"])
         let time = String(format: "%04d-%02d-%02d %02d:%02d:%02d.%03d",
                           2026, Int.random(in: 1...12, using: &random), Int.random(in: 1...28, using: &random),
                           Int.random(in: 0...23, using: &random), Int.random(in: 0...59, using: &random),

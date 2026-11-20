@@ -48,6 +48,52 @@ struct ScreenGenerator {
     static let proseFonts = ["System", "System", "Lato-Regular", "Lato-Regular", "Inter", "HelveticaNeue",
                              "ArialMT", "Verdana", "Georgia", "Avenir-Book", "Tahoma", "TrebuchetMS"]
 
+    // MARK: - Icons
+
+    /// SF Symbols like the icons in IDE trees, toolbars and menu bars.
+    static let symbolNames = [
+        "folder", "folder.fill", "doc", "doc.text", "doc.plaintext", "chevron.right", "chevron.down", "play.fill",
+        "ladybug", "hammer", "gearshape", "magnifyingglass", "bell", "terminal", "cube", "bolt", "star", "plus",
+        "xmark", "ellipsis", "arrow.clockwise", "square.and.arrow.up", "info.circle", "person.crop.circle", "wifi",
+        "battery.75", "sidebar.left", "line.3.horizontal", "checkmark", "exclamationmark.triangle", "bookmark",
+        "clock", "trash", "pencil", "link", "lock", "globe", "list.bullet", "square.grid.2x2", "c.circle",
+        "k.circle", "j.circle", "curlybraces", "chevron.left.forwardslash.chevron.right", "applelogo",
+        "circle.fill", "arrow.triangle.branch", "shippingbox", "server.rack", "mic.slash", "video", "hand.raised",
+    ]
+    /// Each symbol as a white-on-black grayscale mask, 64 pixels high.
+    private(set) static var symbolMasks: [String: CGImage] = [:]
+
+    /// Renders the symbol masks. Call once, on the main thread, before
+    /// generating screens.
+    static func prepareSymbols() {
+        for name in symbolNames {
+            guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
+                  let image = base.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 48, weight: .regular))
+            else { continue }
+            let height = 64
+            let width = max(1, Int((CGFloat(height) * image.size.width / max(1, image.size.height)).rounded()))
+            // Symbols only draw into RGB contexts; the alpha channel is the mask.
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let pixels = context.data?.assumingMemoryBound(to: UInt8.self)
+            else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            NSGraphicsContext.restoreGraphicsState()
+            var alpha = [UInt8](repeating: 0, count: width * height)
+            for index in alpha.indices { alpha[index] = pixels[index * 4 + 3] }
+            guard let provider = CGDataProvider(data: Data(alpha) as CFData),
+                  let mask = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                     bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                     provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            else { continue }
+            symbolMasks[name] = mask
+        }
+    }
+
     /// Registers the fonts in `directory` (e.g. downloaded open source fonts)
     /// for this process.
     static func registerFonts(in directory: URL) {
@@ -82,6 +128,10 @@ struct ScreenGenerator {
         case .document: drawDocument()
         case .terminal: drawTerminal(in: CGRect(origin: .zero, size: size))
         }
+        // A shared full screen shows the macOS menu bar.
+        if random.chance(0.25) { drawMenuBar() }
+        // The sharer's mouse pointer.
+        for _ in 0..<(random.chance(0.35) ? Int.random(in: 1...2, using: &random) : 0) { drawPointer() }
         return (context.makeImage()!, layout)
     }
 
@@ -89,7 +139,7 @@ struct ScreenGenerator {
 
     private mutating func drawIDE() {
         var area = CGRect(origin: .zero, size: size)
-        let uiFont = proseFont(size: px(random.logUniform(11...15)))
+        let uiFont = proseFont(size: px(random.logUniform(9...15)))
 
         // Title and tab bar.
         if random.chance(0.8) {
@@ -97,13 +147,40 @@ struct ScreenGenerator {
             let bar = CGRect(x: 0, y: 0, width: size.width, height: barHeight)
             fill(bar, palette.panel)
             var x = px(12)
+            if random.chance(0.5) {
+                // Window buttons.
+                for color in [CGColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1),
+                              CGColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1),
+                              CGColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1)] {
+                    fill(CGRect(x: x, y: bar.midY - px(6), width: px(12), height: px(12)), color, radius: px(6))
+                    x += px(20)
+                }
+                x += px(10)
+            }
+            let tabIcons = random.chance(0.6)
+            let iconSize = CTFontGetSize(uiFont) * 0.95
             for index in 0..<Int.random(in: 1...6, using: &random) {
                 let label = text.camel(2).capitalized + "." + random.pick(["kt", "swift", "ts", "py", "java", "yaml", "md"])
-                let width = textWidth(label, uiFont) + px(28)
+                let iconWidth = tabIcons ? iconSize + px(6) : 0
+                let width = textWidth(label, uiFont) + iconWidth + px(28)
                 if index == 0 { fill(CGRect(x: x - px(8), y: 0, width: width, height: barHeight), palette.background) }
+                if tabIcons {
+                    drawSymbol(random.pick(["c.circle", "k.circle", "j.circle", "doc.text", "curlybraces", "doc"]),
+                               in: CGRect(x: x, y: bar.midY - iconSize / 2, width: iconSize, height: iconSize),
+                               color: random.pick(Array(palette.syntax.values)))
+                }
                 drawString(label, font: uiFont, color: index == 0 ? palette.text : palette.dim,
-                           at: CGPoint(x: x, y: baseline(in: bar, font: uiFont)))
+                           at: CGPoint(x: x + iconWidth, y: baseline(in: bar, font: uiFont)))
                 x += width
+            }
+            // Toolbar icons on the right.
+            var right = size.width - px(14)
+            for _ in 0..<Int.random(in: 0...6, using: &random) {
+                let name = random.pick(["play.fill", "ladybug", "hammer", "gearshape", "magnifyingglass", "bell",
+                                        "ellipsis", "arrow.clockwise", "sidebar.left", "checkmark"])
+                right -= iconSize * 1.2 + px(10)
+                drawSymbol(name, in: CGRect(x: right, y: bar.midY - iconSize * 0.6, width: iconSize * 1.2, height: iconSize * 1.2),
+                           color: name == "play.fill" ? CGColor(srgbRed: 0.3, green: 0.75, blue: 0.35, alpha: 1) : palette.dim)
             }
             area = area.divided(atDistance: barHeight, from: .minYEdge).remainder
         }
@@ -141,8 +218,11 @@ struct ScreenGenerator {
         context.saveGState()
         context.clip(to: area)
         defer { context.restoreGState() }
-        let font = monoFont(size: px(random.logUniform(11...28)))
+        let font = monoFont(size: px(random.logUniform(8...28)))
         let height = lineHeight(font) * CGFloat(Double.random(in: 1.05...1.4, using: &random))
+        // Hints between code lines, like IntelliJ's "3 usages  Anna 11/19/26".
+        let hints = random.chance(0.35)
+        let hintFont = proseFont(size: CTFontGetSize(font) * 0.8)
         let count = Int(area.height / height) + 1
         let style = random.pick([TextGenerator.CodeStyle.braces, .braces, .braces, .python, .yaml, .json, .sql])
         let lines = text.code(lines: count, style: style)
@@ -169,6 +249,23 @@ struct ScreenGenerator {
                      random.pick([palette.accent, palette.highlight, palette.syntax[.string]!]), alpha: 0.35)
             }
             let base = baseline(in: row, font: font)
+            if hints, random.chance(0.08) {
+                let indent = tokens.first.map { $0.text.prefix { $0 == " " }.count } ?? 0
+                let usages = random.pick(["no usages", "1 usage", "\(Int.random(in: 2...40, using: &random)) usages",
+                                          "1 related problem", "\(Int.random(in: 1...9, using: &random)) implementations"])
+                let author = text.chatAuthor() + " " + String(format: "%d/%d/%d", Int.random(in: 1...12, using: &random),
+                                                              Int.random(in: 1...28, using: &random), Int.random(in: 20...26, using: &random))
+                var x = area.minX + gutterWidth + px(4) + CGFloat(indent) * textWidth(" ", font)
+                x += drawString(usages, font: hintFont, color: palette.dim, at: CGPoint(x: x, y: base)) + px(12)
+                if random.chance(0.6) {
+                    let iconSize = CTFontGetSize(hintFont) * 0.85
+                    drawSymbol("person.crop.circle", in: CGRect(x: x, y: base - iconSize * 0.9, width: iconSize, height: iconSize),
+                               color: palette.dim)
+                    x += iconSize + px(4)
+                }
+                drawString(author, font: hintFont, color: palette.dim, at: CGPoint(x: x, y: base))
+                continue
+            }
             if showGutter {
                 let number = String(firstNumber + index)
                 drawString(number, font: font, color: palette.dim,
@@ -191,16 +288,33 @@ struct ScreenGenerator {
         let height = lineHeight(font) * 1.35
         var y = area.minY
         var depth = 0
+        let symbolTree = random.chance(0.7)
+        let folderColor = random.chance(0.5) ? palette.dim : CGColor(srgbRed: 0.45, green: 0.6, blue: 0.85, alpha: 1)
         while y + height < area.maxY {
             let row = CGRect(x: area.minX, y: y, width: area.width, height: height)
             if random.chance(0.05) { fill(row, palette.highlight) }
             let isFolder = random.chance(0.35)
             let x = area.minX + CGFloat(depth) * px(14)
-            // Icon.
-            fill(CGRect(x: x, y: row.midY - px(5), width: px(10), height: px(10)),
-                 isFolder ? palette.dim : random.pick(Array(palette.syntax.values)), alpha: 0.9, radius: px(2))
+            let iconSize = CTFontGetSize(font)
+            var textX = x + px(16)
+            if symbolTree {
+                // Disclosure triangle and folder or file icon.
+                if isFolder {
+                    drawSymbol(random.chance(0.6) ? "chevron.down" : "chevron.right",
+                               in: CGRect(x: x, y: row.midY - iconSize * 0.3, width: iconSize * 0.6, height: iconSize * 0.6),
+                               color: palette.dim)
+                }
+                drawSymbol(isFolder ? random.pick(["folder", "folder.fill"])
+                                    : random.pick(["doc", "doc.text", "c.circle", "k.circle", "j.circle", "doc.plaintext"]),
+                           in: CGRect(x: x + iconSize * 0.8, y: row.midY - iconSize / 2, width: iconSize, height: iconSize),
+                           color: isFolder ? folderColor : random.pick(Array(palette.syntax.values)))
+                textX = x + iconSize * 2.1
+            } else {
+                fill(CGRect(x: x, y: row.midY - px(5), width: px(10), height: px(10)),
+                     isFolder ? palette.dim : random.pick(Array(palette.syntax.values)), alpha: 0.9, radius: px(2))
+            }
             let name = isFolder ? text.word() : text.pascal() + "." + random.pick(["kt", "swift", "ts", "yaml", "md", "json"])
-            drawString(name, font: font, color: palette.sidebarText, at: CGPoint(x: x + px(16), y: baseline(in: row, font: font)))
+            drawString(name, font: font, color: palette.sidebarText, at: CGPoint(x: textX, y: baseline(in: row, font: font)))
             if isFolder { depth = min(depth + 1, 5) } else if random.chance(0.25) { depth = max(0, depth - 1) }
             y += height
         }
@@ -210,13 +324,30 @@ struct ScreenGenerator {
         context.saveGState()
         context.clip(to: area)
         defer { context.restoreGState() }
-        let font = monoFont(size: px(random.logUniform(11...24)))
+        let font = monoFont(size: px(random.logUniform(8...24)))
         let height = lineHeight(font) * CGFloat(Double.random(in: 1.0...1.3, using: &random))
-        let lines = text.code(lines: Int(area.height / height) + 1, style: .shell)
+        var lines = text.code(lines: Int(area.height / height) + 1, style: .shell)
+        if random.chance(0.35) {
+            // docker compose logs: "service-1  | ..." with a color per service.
+            let services = (0..<Int.random(in: 1...4, using: &random)).map { _ in
+                text.word() + "-" + text.word() + "-" + random.pick(["backend", "db", "web", "worker", "api"]) + "-1"
+            }
+            let width = services.map(\.count).max() ?? 0
+            let roles: [TokenRole] = [.keyword, .function, .type, .string]
+            lines = lines.map { line in
+                let index = Int.random(in: 0..<services.count, using: &random)
+                let name = services[index].padding(toLength: width + 2, withPad: " ", startingAt: 0)
+                return [Token(text: name, role: roles[index % roles.count]), Token(text: "| ", role: .punctuation)] + line
+            }
+        }
         for (index, tokens) in lines.enumerated() {
             let top = area.minY + CGFloat(index) * height
             if top + height > area.maxY { break }
-            drawTokens(tokens, font: font, at: CGPoint(x: area.minX + px(6), y: baseline(in: CGRect(x: 0, y: top, width: 0, height: height), font: font)))
+            var tokens = tokens
+            let link = random.chance(0.05)
+            if link { tokens.append(Token(text: " " + text.url(), role: .string)) }
+            drawTokens(tokens, font: font, at: CGPoint(x: area.minX + px(6), y: baseline(in: CGRect(x: 0, y: top, width: 0, height: height), font: font)),
+                       underlineLastToken: link)
         }
     }
 
@@ -240,7 +371,7 @@ struct ScreenGenerator {
             }
             area = area.divided(atDistance: width, from: .minXEdge).remainder
         }
-        let font = proseFont(size: px(random.logUniform(12...22)))
+        let font = proseFont(size: px(random.logUniform(9...22)))
         let bold = boldVariant(font)
         let mono = monoFont(size: CTFontGetSize(font) * 0.92)
         let height = lineHeight(font) * CGFloat(Double.random(in: 1.15...1.45, using: &random))
@@ -283,7 +414,7 @@ struct ScreenGenerator {
     }
 
     private mutating func drawDocument() {
-        let font = proseFont(size: px(random.logUniform(12...24)))
+        let font = proseFont(size: px(random.logUniform(9...24)))
         let height = lineHeight(font) * CGFloat(Double.random(in: 1.2...1.6, using: &random))
         var area = CGRect(origin: .zero, size: size)
         if random.chance(0.6) {
@@ -559,7 +690,7 @@ struct ScreenGenerator {
     }
 
     private mutating func drawTokens(_ tokens: TokenLine, font: CTFont, at point: CGPoint,
-                                     plainColor: CGColor? = nil, colored: Bool = true) {
+                                     plainColor: CGColor? = nil, colored: Bool = true, underlineLastToken: Bool = false) {
         let string = NSMutableAttributedString()
         var highlighted: [NSRange] = []
         for token in tokens {
@@ -580,8 +711,106 @@ struct ScreenGenerator {
                         height: ascent + descent + px(2)),
                  palette.wordHighlight, radius: random.chance(0.5) ? px(2) : 0)
         }
+        if underlineLastToken, let last = tokens.last {
+            // A link: underlined.
+            let length = (last.text as NSString).length
+            let start = CTLineGetOffsetForStringIndex(line, string.length - length + 1, nil)
+            let end = CTLineGetOffsetForStringIndex(line, string.length, nil)
+            let y = point.y + max(px(1), CTFontGetUnderlinePosition(font).magnitude)
+            context.saveGState()
+            context.setStrokeColor(colored ? palette.color(last.role) : palette.text)
+            context.setLineWidth(max(1, CTFontGetUnderlineThickness(font)))
+            context.move(to: CGPoint(x: point.x + start, y: y))
+            context.addLine(to: CGPoint(x: point.x + end, y: y))
+            context.strokePath()
+            context.restoreGState()
+        }
         context.textPosition = point
         CTLineDraw(line, context)
+    }
+
+    /// Draws an SF Symbol from `symbolMasks`, fitted into `rect`.
+    private func drawSymbol(_ name: String, in rect: CGRect, color: CGColor) {
+        guard let mask = Self.symbolMasks[name] else { return }
+        let aspect = CGFloat(mask.width) / CGFloat(mask.height)
+        let height = min(rect.height, rect.width / aspect)
+        let target = CGRect(x: rect.midX - height * aspect / 2, y: rect.midY - height / 2, width: height * aspect, height: height)
+        context.saveGState()
+        // The context is flipped; masks are drawn upright in their own space.
+        context.translateBy(x: target.minX, y: target.maxY)
+        context.scaleBy(x: 1, y: -1)
+        let local = CGRect(origin: .zero, size: target.size)
+        context.interpolationQuality = .high
+        context.clip(to: local, mask: mask)
+        context.setFillColor(color)
+        context.fill(local)
+        context.restoreGState()
+    }
+
+    /// The macOS menu bar across the top, as in a shared full screen.
+    private mutating func drawMenuBar() {
+        let font = NSFont.systemFont(ofSize: px(Double.random(in: 12...14, using: &random))) as CTFont
+        let bold = boldVariant(font)
+        let bar = CGRect(x: 0, y: 0, width: size.width, height: (lineHeight(font) * 1.45).rounded())
+        let tinted = random.chance(0.5)
+        let background = tinted
+            ? CGColor(srgbRed: Double.random(in: 0.1...0.5, using: &random), green: Double.random(in: 0.25...0.55, using: &random),
+                      blue: Double.random(in: 0.5...0.9, using: &random), alpha: 1)
+            : (random.chance(0.5) ? CGColor(gray: 0.12, alpha: 1) : CGColor(gray: 0.93, alpha: 1))
+        let foreground = tinted || background.components!.first! < 0.5 ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 0.05, alpha: 1)
+        fill(bar, background)
+        let base = baseline(in: bar, font: font)
+        let iconSize = CTFontGetSize(font)
+        drawSymbol("applelogo", in: CGRect(x: px(16), y: bar.midY - iconSize / 2, width: iconSize, height: iconSize), color: foreground)
+        var x = px(16) + iconSize + px(18)
+        x += drawString(text.pascal(), font: bold, color: foreground, at: CGPoint(x: x, y: base)) + px(18)
+        for item in ["File", "Edit", "View", random.pick(["Navigate", "Insert", "Go", "Format"]), "Code", "Window", "Help"]
+            .prefix(Int.random(in: 4...7, using: &random)) {
+            x += drawString(item, font: font, color: foreground, at: CGPoint(x: x, y: base)) + px(18)
+        }
+        var right = size.width - px(14)
+        let clock = String(format: "%@ %d %@  %02d:%02d", random.pick(["Mon", "Tue", "Wed", "Thu", "Fri"]),
+                           Int.random(in: 1...28, using: &random), random.pick(["Nov", "Dec", "Jan"]),
+                           Int.random(in: 7...19, using: &random), Int.random(in: 0...59, using: &random))
+        right -= textWidth(clock, font)
+        drawString(clock, font: font, color: foreground, at: CGPoint(x: right, y: base))
+        for name in ["magnifyingglass", "wifi", "battery.75", "mic.slash", "video"].prefix(Int.random(in: 2...5, using: &random)) {
+            right -= iconSize * 1.3 + px(12)
+            drawSymbol(name, in: CGRect(x: right, y: bar.midY - iconSize * 0.6, width: iconSize * 1.3, height: iconSize * 1.2),
+                       color: foreground)
+        }
+    }
+
+    /// The sharer's mouse pointer: an arrow or a text cursor.
+    private mutating func drawPointer() {
+        let position = CGPoint(x: CGFloat.random(in: 0..<size.width, using: &random),
+                               y: CGFloat.random(in: 0..<size.height, using: &random))
+        let scale = px(Double.random(in: 0.9...1.3, using: &random))
+        context.saveGState()
+        context.translateBy(x: position.x, y: position.y)
+        context.scaleBy(x: scale, y: scale)
+        if random.chance(0.6) {
+            let arrow = CGMutablePath()
+            arrow.addLines(between: [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 17), CGPoint(x: 4, y: 13), CGPoint(x: 7, y: 20),
+                                     CGPoint(x: 10, y: 19), CGPoint(x: 7, y: 12), CGPoint(x: 12, y: 12)])
+            arrow.closeSubpath()
+            context.addPath(arrow)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+            context.setLineWidth(1.5)
+            context.drawPath(using: .fillStroke)
+        } else {
+            // I-beam.
+            for (width, gray) in [(3.0, 1.0), (1.2, 0.0)] {
+                context.setStrokeColor(CGColor(gray: gray, alpha: 1))
+                context.setLineWidth(width)
+                context.move(to: CGPoint(x: -3, y: 0)); context.addLine(to: CGPoint(x: 3, y: 0))
+                context.move(to: CGPoint(x: 0, y: 0)); context.addLine(to: CGPoint(x: 0, y: 18))
+                context.move(to: CGPoint(x: -3, y: 18)); context.addLine(to: CGPoint(x: 3, y: 18))
+                context.strokePath()
+            }
+        }
+        context.restoreGState()
     }
 
     /// Draws a line of prose with a few words in italic or bold.
@@ -589,17 +818,39 @@ struct ScreenGenerator {
         let string = NSMutableAttributedString()
         let words = text.split(separator: " ", omittingEmptySubsequences: false)
         var style: CTFontSymbolicTraits = []
+        var linkRanges: [NSRange] = []
         for (index, word) in words.enumerated() {
+            if random.chance(0.015) {
+                // A link, underlined in the accent color.
+                let url = self.text.url()
+                linkRanges.append(NSRange(location: string.length, length: (url as NSString).length))
+                string.append(attributed(url + " ", font: font, color: palette.accent))
+                continue
+            }
             // Emphasis spans one to a few words.
             if style.isEmpty {
                 if random.chance(0.03) { style = .traitItalic } else if random.chance(0.03) { style = .traitBold }
             } else if random.chance(0.5) {
                 style = []
             }
-            string.append(attributed(String(word) + (index < words.count - 1 ? " " : ""), font: styled(font, style), color: color))
+            let shown = random.chance(0.01) ? word.uppercased() : String(word)
+            string.append(attributed(shown + (index < words.count - 1 ? " " : ""), font: styled(font, style), color: color))
+        }
+        let line = CTLineCreateWithAttributedString(string)
+        for range in linkRanges {
+            let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
+            let end = CTLineGetOffsetForStringIndex(line, range.location + range.length, nil)
+            let y = point.y + max(px(1), CTFontGetUnderlinePosition(font).magnitude)
+            context.saveGState()
+            context.setStrokeColor(palette.accent)
+            context.setLineWidth(max(1, CTFontGetUnderlineThickness(font)))
+            context.move(to: CGPoint(x: point.x + start, y: y))
+            context.addLine(to: CGPoint(x: point.x + end, y: y))
+            context.strokePath()
+            context.restoreGState()
         }
         context.textPosition = point
-        CTLineDraw(CTLineCreateWithAttributedString(string), context)
+        CTLineDraw(line, context)
     }
 
     private func wrap(_ string: String, font: CTFont, width: CGFloat) -> [String] {
