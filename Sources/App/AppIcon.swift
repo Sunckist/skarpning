@@ -37,12 +37,12 @@ enum AppIcon {
 
     /// The Dock icon: the symbol in white on a rounded square in the accent
     /// color.
-    static func applicationIcon() -> NSImage {
-        let side: CGFloat = 512
-        let symbol = symbol(pointSize: 230, color: .white)
+    static func applicationIcon(side: CGFloat = 512) -> NSImage {
+        let unit = side / 512
+        let symbol = symbol(pointSize: 230 * unit, color: .white)
         return NSImage(size: CGSize(width: side, height: side), flipped: false) { _ in
-            let square = CGRect(x: 50, y: 50, width: side - 100, height: side - 100)
-            let shape = NSBezierPath(roundedRect: square, xRadius: 90, yRadius: 90)
+            let square = CGRect(x: 50 * unit, y: 50 * unit, width: side - 100 * unit, height: side - 100 * unit)
+            let shape = NSBezierPath(roundedRect: square, xRadius: 90 * unit, yRadius: 90 * unit)
             let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue
             NSGradient(starting: accent.blended(withFraction: 0.25, of: .white) ?? accent,
                        ending: accent.blended(withFraction: 0.2, of: .black) ?? accent)?
