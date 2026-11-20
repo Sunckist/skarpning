@@ -1,6 +1,6 @@
 import AppKit
 
-/// Shows the enhanced image in a borderless, click-through window placed
+/// Shows the sharpened image in a borderless, click-through window placed
 /// exactly on top of the captured window, so it works like a filter.
 ///
 /// The overlay is not part of the capture: a single-window capture only

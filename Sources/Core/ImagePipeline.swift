@@ -1,7 +1,15 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-enum ImageScaling {
+/// Shared Core Image settings and helpers.
+enum ImagePipeline {
+    /// Options for every Core Image context: work in sRGB, the color space
+    /// the frames are captured in and the model was trained on.
+    static let contextOptions: [CIContextOption: Any] = [
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+        .cacheIntermediates: false,
+    ]
+
     /// Scales `image` by `scale` with a Lanczos filter and moves it to the origin.
     /// The extent is snapped to whole pixels.
     static func lanczos(_ image: CIImage, scale: CGFloat) -> CIImage {

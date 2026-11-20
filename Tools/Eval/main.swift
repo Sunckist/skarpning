@@ -1,8 +1,8 @@
-// sharpen-eval: offline quality check of the enhancement pipeline.
+// sharpen-eval: offline quality check of the restoration model.
 //
 // Renders crisp reference "screens" (code and prose), degrades them the way a
 // meeting app does (downscale, H.264 round trip, upscale back to window size),
-// runs the enhancer and compares against the reference.
+// restores them with the model and compares against the reference.
 //
 // Metrics (on luma):
 //   PSNR  - higher is better
@@ -11,12 +11,15 @@
 //   CER   - character error rate of Apple Vision OCR against the source text,
 //           a proxy for readability; lower is better
 //
-// Usage: sharpen-eval [--sweep] [--no-ocr] [--out DIR] [--set name=value ...]
-//        sharpen-eval --image PATH [--scale S] [--crop x,y,w,h ...] [--set ...]
-//        --model PATH.mlpackage also scores a restoration model (Tools/Model)
+// Usage: sharpen-eval [--model PATH.mlpackage] [--no-ocr] [--out DIR]
+//        sharpen-eval --image PATH [--scale S] [--crop x,y,w,h ...]
+//        sharpen-eval --image PATH --benchmark-restore
+//        sharpen-eval --benchmark-model PATH.mlpackage
+//        sharpen-eval --codec-sweep
 //
-// With --image, real screenshots are enhanced instead (no reference, so only
-// comparison crops and OCR statistics).
+// The model defaults to build/models/Restoration.mlpackage, the one the app
+// bundles. With --image, real screenshots are restored instead (no
+// reference, so only comparison crops and OCR statistics).
 
 import AppKit
 import CoreImage
@@ -226,40 +229,25 @@ func makeCases() -> [TestCase] {
 // MARK: - Evaluation
 
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-let ciContext = CIContext(options: Enhancer.contextOptions)
-let enhancer = Enhancer()
-let edgeWidthEstimator = EdgeWidthEstimator()
+let ciContext = CIContext(options: ImagePipeline.contextOptions)
 
-func estimatedEdgeWidth(_ image: CGImage) -> String {
-    edgeWidthEstimator.estimate(CIImage(cgImage: image), context: ciContext)
-        .map { String(format: "%.2f px", $0) } ?? "n/a"
-}
-
-func enhanced(_ image: CGImage, params: EnhanceParams, scale: CGFloat = 1) -> CGImage {
-    let input = CIImage(cgImage: image)
-    let estimate = params.autoEdgeWidth ? edgeWidthEstimator.estimate(input, context: ciContext) : nil
-    let output = enhancer.enhance(input, scale: scale, params: params.resolved(estimatedEdgeWidth: estimate))
-    return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
-}
-
-/// The restoration model, if one was given with --model.
-var restorer: ModelRestorer?
+/// The restoration model (--model, by default the one the app bundles).
+var restorer: ModelRestorer!
 
 /// The frame restored by the model, then scaled with Lanczos.
 func restored(_ image: CGImage, scale: CGFloat = 1) -> (image: CGImage, milliseconds: Double) {
-    guard let restorer else { fatalError("no model") }
     let start = DispatchTime.now().uptimeNanoseconds
     let output = try! restorer.restore(CIImage(cgImage: image), context: ciContext)
     let rendered = ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
     let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
     guard scale != 1 else { return (rendered, milliseconds) }
-    let scaled = ImageScaling.lanczos(CIImage(cgImage: rendered), scale: scale)
+    let scaled = ImagePipeline.lanczos(CIImage(cgImage: rendered), scale: scale)
     return (ciContext.createCGImage(scaled, from: scaled.extent, format: .RGBA8, colorSpace: colorSpace)!, milliseconds)
 }
 
 /// What the app shows in Original mode: the frame scaled with Lanczos.
 func scaledOriginal(_ image: CGImage, scale: CGFloat) -> CGImage {
-    let output = ImageScaling.lanczos(CIImage(cgImage: image), scale: scale)
+    let output = ImagePipeline.lanczos(CIImage(cgImage: image), scale: scale)
     return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
 }
 
@@ -270,16 +258,6 @@ struct Score {
     var cer: Double?
 
     var chromaPSNR: Double { chromaMSE == 0 ? 99 : 10 * log10(1 / chromaMSE) }
-
-    /// Averages per-case scores. Chroma error is averaged as MSE, since gray
-    /// content has a near-zero error that would dominate a mean of dB values.
-    static func mean(_ scores: [Score]) -> Score {
-        let n = Double(scores.count)
-        return Score(psnr: scores.map(\.psnr).reduce(0, +) / n,
-                     gmsd: scores.map(\.gmsd).reduce(0, +) / n,
-                     chromaMSE: scores.map(\.chromaMSE).reduce(0, +) / n,
-                     cer: scores.allSatisfy { $0.cer != nil } ? scores.map { $0.cer! }.reduce(0, +) / n : nil)
-    }
 }
 
 func score(_ image: CGImage, _ testCase: TestCase, ocr: Bool) -> Score {
@@ -297,15 +275,8 @@ func describe(_ s: Score) -> String {
     return text
 }
 
-func describe(_ p: EnhanceParams) -> String {
-    String(format: "colorFix=%.2f denoise=%.2f crispness=%.2f sharpen=%.2f radius=%.0f edgeWidth=%@",
-           p.colorFix, p.denoise, p.crispness, p.sharpen, p.radius,
-           p.autoEdgeWidth ? "auto" : String(format: "%.1f", p.edgeWidth))
-}
-
-
-/// Puts the same crop of reference, degraded and enhanced side by side,
-/// optionally magnified with nearest-neighbor sampling.
+/// Puts the same crop of several images side by side, optionally magnified
+/// with nearest-neighbor sampling.
 func sideBySide(_ images: [CGImage], crop: CGRect, magnification: Int) -> CGImage {
     let panelWidth = Int(crop.width) * magnification, panelHeight = Int(crop.height) * magnification
     let gap = 8
@@ -323,8 +294,8 @@ func sideBySide(_ images: [CGImage], crop: CGRect, magnification: Int) -> CGImag
     return context.makeImage()!
 }
 
-func writeComparison(_ testCase: TestCase, outputs: [CGImage], to directory: URL) {
-    let images = [testCase.reference, testCase.degraded] + outputs
+func writeComparison(_ testCase: TestCase, restored: CGImage, to directory: URL) {
+    let images = [testCase.reference, testCase.degraded, restored]
     savePNG(sideBySide(images, crop: CGRect(x: 0, y: 0, width: 900, height: 500), magnification: 1),
             to: directory.appendingPathComponent("\(testCase.name).png"))
     savePNG(sideBySide(images, crop: CGRect(x: 30, y: 30, width: 260, height: 130), magnification: 3),
@@ -333,9 +304,6 @@ func writeComparison(_ testCase: TestCase, outputs: [CGImage], to directory: URL
 
 // MARK: - Main
 
-var params = EnhanceParams.default
-var sweep = false
-var calibrate = false
 var ocr = true
 var outputDirectory = URL(fileURLWithPath: "build/eval")
 var imagePaths: [String] = []
@@ -343,16 +311,14 @@ var imageScale: CGFloat = 1
 var crops: [CGRect] = []
 var benchmarkPaths: [String] = []
 var codecSweep = false
-var modelPath: String?
+var modelPath = "build/models/Restoration.mlpackage"
 var benchmarkRestore = false
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
     switch argument {
-    case "--sweep": sweep = true
-    case "--calibrate": calibrate = true
     case "--codec-sweep": codecSweep = true
-    case "--model": modelPath = arguments.popFirst()
+    case "--model": modelPath = arguments.popFirst() ?? modelPath
     case "--benchmark-restore": benchmarkRestore = true
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
@@ -365,22 +331,6 @@ while let argument = arguments.popFirst() {
         let values = (arguments.popFirst() ?? "").split(separator: ",").compactMap { Double($0) }
         guard values.count == 4 else { fatalError("--crop expects x,y,width,height") }
         crops.append(CGRect(x: values[0], y: values[1], width: values[2], height: values[3]))
-    case "--set":
-        let pair = (arguments.popFirst() ?? "").split(separator: "=")
-        if pair.count == 2, pair[0] == "edgeWidth", pair[1] == "auto" {
-            params.autoEdgeWidth = true
-            continue
-        }
-        guard pair.count == 2, let value = Double(pair[1]) else { fatalError("bad --set") }
-        switch pair[0] {
-        case "colorFix": params.colorFix = value
-        case "denoise": params.denoise = value
-        case "crispness": params.crispness = value
-        case "sharpen": params.sharpen = value
-        case "radius": params.radius = value
-        case "edgeWidth": params.edgeWidth = value; params.autoEdgeWidth = false
-        default: fatalError("unknown parameter \(pair[0])")
-        }
     default: fatalError("unknown argument \(argument)")
     }
 }
@@ -392,54 +342,61 @@ if !benchmarkPaths.isEmpty {
 
 try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
-if let modelPath {
-    restorer = try ModelRestorer(contentsOf: URL(fileURLWithPath: modelPath))
+let cases = makeCases()
+
+if codecSweep {
+    // How much each H.264 setting sends and loses.
+    for testCase in cases.prefix(2) {
+        print(testCase.name)
+        for scale in [0.38, 0.5, 0.62] {
+            for quality in [0.1, 0.25, 0.4, 0.6, 0.8] {
+                let result = degrade(testCase.reference, ShareDegradation(scale: scale, quality: quality))
+                let size = sentSize(for: CGSize(width: testCase.reference.width, height: testCase.reference.height), scale: scale)
+                let bitsPerPixel = Double(result.bytes * 8) / Double(size.width * size.height)
+                print(String(format: "  scale %.2f quality %.2f: %6d bytes (%.3f bits/pixel)  ", scale, quality,
+                             result.bytes, bitsPerPixel) + describe(score(result.image, testCase, ocr: ocr)))
+            }
+        }
+    }
+    exit(0)
 }
 
-/// Real screenshots have no reference: write original | enhanced crops (in
+guard FileManager.default.fileExists(atPath: modelPath) else {
+    fatalError("no model at \(modelPath); train and export one (see README) or pass --model")
+}
+restorer = try ModelRestorer(contentsOf: URL(fileURLWithPath: modelPath))
+
+/// Real screenshots have no reference: write original | restored crops (in
 /// coordinates of the input image, top left origin) and OCR statistics.
 func evaluateImage(at path: String) {
     let url = URL(fileURLWithPath: path)
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { fatalError("cannot read \(path)") }
+    guard let image = loadImage(url) else { fatalError("cannot read \(path)") }
 
     let original = scaledOriginal(image, scale: imageScale)
-    let output = enhanced(image, params: params, scale: imageScale)
-    let modelOutput = restorer.map { _ in restored(image, scale: imageScale) }
+    let output = restored(image, scale: imageScale)
     let name = url.deletingPathExtension().lastPathComponent
-    print("\(name) (\(image.width)×\(image.height), scale \(imageScale)), estimated edge width \(estimatedEdgeWidth(image))")
+    print("\(name) (\(image.width)×\(image.height), scale \(imageScale)), model took \(Int(output.milliseconds)) ms")
 
     if ocr {
-        let before = ocrStatistics(original), after = ocrStatistics(output)
+        let before = ocrStatistics(original), after = ocrStatistics(output.image)
         print(String(format: "  original: %5d characters, mean confidence %.3f", before.characters, before.confidence))
-        print(String(format: "  enhanced: %5d characters, mean confidence %.3f", after.characters, after.confidence))
-        if let modelOutput {
-            let restoredStatistics = ocrStatistics(modelOutput.image)
-            print(String(format: "  model:    %5d characters, mean confidence %.3f",
-                         restoredStatistics.characters, restoredStatistics.confidence))
-        }
+        print(String(format: "  restored: %5d characters, mean confidence %.3f", after.characters, after.confidence))
     }
 
-    savePNG(output, to: outputDirectory.appendingPathComponent("\(name)-enhanced.png"))
-    if let modelOutput {
-        savePNG(modelOutput.image, to: outputDirectory.appendingPathComponent("\(name)-model.png"))
-        print(String(format: "  model took %.0f ms", modelOutput.milliseconds))
-    }
+    savePNG(output.image, to: outputDirectory.appendingPathComponent("\(name)-restored.png"))
     let regions = crops.isEmpty
         ? [CGRect(x: image.width / 4, y: image.height / 4, width: image.width / 4, height: image.height / 8)]
         : crops
     for (index, region) in regions.enumerated() {
         let scaled = CGRect(x: region.minX * imageScale, y: region.minY * imageScale,
                             width: region.width * imageScale, height: region.height * imageScale).integral
-        savePNG(sideBySide([original, output] + (modelOutput.map { [$0.image] } ?? []), crop: scaled, magnification: 2),
+        savePNG(sideBySide([original, output.image], crop: scaled, magnification: 2),
                 to: outputDirectory.appendingPathComponent("\(name)-crop\(index + 1).png"))
     }
 }
 
 if benchmarkRestore {
     // Times model restoration of whole frames, step by step.
-    guard let restorer else { fatalError("--benchmark-restore needs --model") }
     for path in imagePaths {
         guard let image = loadImage(URL(fileURLWithPath: path)) else { fatalError("cannot read \(path)") }
         let input = CIImage(cgImage: image)
@@ -466,98 +423,18 @@ if benchmarkRestore {
 }
 
 if !imagePaths.isEmpty {
-    print("params: " + describe(params))
+    print("model: \(modelPath)")
     imagePaths.forEach(evaluateImage)
-    print("images (original | enhanced\(restorer == nil ? "" : " | model")): \(outputDirectory.path)")
+    print("images (original | restored): \(outputDirectory.path)")
     exit(0)
 }
 
-let cases = makeCases()
-
-if codecSweep {
-    // How much each H.264 setting sends and loses, before the enhancer.
-    for testCase in cases.prefix(2) {
-        print(testCase.name)
-        for scale in [0.38, 0.5, 0.62] {
-            for quality in [0.1, 0.25, 0.4, 0.6, 0.8] {
-                let result = degrade(testCase.reference, ShareDegradation(scale: scale, quality: quality))
-                let size = sentSize(for: CGSize(width: testCase.reference.width, height: testCase.reference.height), scale: scale)
-                let bitsPerPixel = Double(result.bytes * 8) / Double(size.width * size.height)
-                print(String(format: "  scale %.2f quality %.2f: %6d bytes (%.3f bits/pixel)  ", scale, quality,
-                             result.bytes, bitsPerPixel) + describe(score(result.image, testCase, ocr: ocr)))
-            }
-        }
-    }
-    exit(0)
+print("model: \(modelPath)")
+for testCase in cases {
+    let model = restored(testCase.degraded)
+    print(testCase.name)
+    print("  degraded: " + describe(score(testCase.degraded, testCase, ocr: ocr)))
+    print("  restored: " + describe(score(model.image, testCase, ocr: ocr)) + String(format: "  (%.0f ms)", model.milliseconds))
+    writeComparison(testCase, restored: model.image, to: outputDirectory)
 }
-
-if calibrate {
-    // Relates the estimated edge width of each degraded case to the edgeWidth
-    // parameter that works best for it.
-    for testCase in cases {
-        print("\(testCase.name): estimated edge width \(estimatedEdgeWidth(testCase.degraded))")
-        for edgeWidth in [1.5, 2, 3, 4, 5, 6] {
-            var p = params
-            p.edgeWidth = edgeWidth
-            p.autoEdgeWidth = false
-            let s = score(enhanced(testCase.degraded, params: p), testCase, ocr: ocr)
-            print(String(format: "  edgeWidth %.1f: ", edgeWidth) + describe(s))
-        }
-    }
-    exit(0)
-}
-
-if sweep {
-    let baseline = Score.mean(cases.map { score($0.degraded, $0, ocr: false) })
-    print("baseline (degraded): " + describe(baseline))
-
-    // Luma stages, judged by GMSD (edges). Color fix only changes chroma.
-    var lumaResults: [(EnhanceParams, Score)] = []
-    for radius in [2.0, 3, 4, 5] {
-        for denoise in [0.4, 0.6, 0.8, 1.0] {
-            for crispness in [0.0, 0.3, 0.5, 0.7, 0.9] {
-                for sharpen in [0.0, 0.15] {
-                    let p = EnhanceParams(colorFix: 0, denoise: denoise, crispness: crispness,
-                                          sharpen: sharpen, radius: radius)
-                    let scores = cases.map { score(enhanced($0.degraded, params: p), $0, ocr: false) }
-                    lumaResults.append((p, Score.mean(scores)))
-                }
-            }
-        }
-    }
-    print("luma stages, best by mean GMSD:")
-    for (p, s) in lumaResults.sorted(by: { $0.1.gmsd < $1.1.gmsd }).prefix(12) {
-        print("  " + describe(s) + "  " + describe(p))
-    }
-
-    // Color fix, judged by chroma PSNR.
-    var colorResults: [(EnhanceParams, Score)] = []
-    for radius in [1.0, 2, 3, 4] {
-        for colorFix in [0.0, 0.25, 0.5, 0.75, 1] {
-            let p = EnhanceParams(colorFix: colorFix, denoise: 0, crispness: 0, sharpen: 0, radius: radius)
-            let scores = cases.map { score(enhanced($0.degraded, params: p), $0, ocr: false) }
-            colorResults.append((p, Score.mean(scores)))
-        }
-    }
-    print("color fix, best by mean chroma PSNR:")
-    for (p, s) in colorResults.sorted(by: { $0.1.chromaPSNR > $1.1.chromaPSNR }).prefix(8) {
-        print("  " + describe(s) + "  " + describe(p))
-    }
-} else {
-    print("params: " + describe(params))
-    for testCase in cases {
-        let output = enhanced(testCase.degraded, params: params)
-        print(testCase.name)
-        print("  degraded: " + describe(score(testCase.degraded, testCase, ocr: ocr)))
-        print("  enhanced: " + describe(score(output, testCase, ocr: ocr)))
-        var outputs = [output]
-        if restorer != nil {
-            let model = restored(testCase.degraded)
-            print("  model:    " + describe(score(model.image, testCase, ocr: ocr))
-                  + String(format: "  (%.0f ms)", model.milliseconds))
-            outputs.append(model.image)
-        }
-        writeComparison(testCase, outputs: outputs, to: outputDirectory)
-    }
-    print("comparison images (reference | degraded | enhanced\(restorer == nil ? "" : " | model")): \(outputDirectory.path)")
-}
+print("comparison images (reference | degraded | restored): \(outputDirectory.path)")

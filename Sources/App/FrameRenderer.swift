@@ -7,7 +7,7 @@ import Metal
 enum ViewMode: String, CaseIterable, Identifiable {
     case original
     case split
-    case enhanced
+    case sharpened
 
     var id: String { rawValue }
 
@@ -15,13 +15,14 @@ enum ViewMode: String, CaseIterable, Identifiable {
         switch self {
         case .original: "Original"
         case .split: "Compare"
-        case .enhanced: "Sharpened"
+        case .sharpened: "Sharpened"
         }
     }
 }
 
 /// Draws the most recent captured frame into the overlay's `SurfaceView`,
-/// scaled to fit and enhanced according to the current settings.
+/// scaled to fit: the model's restoration of it, the original, or both
+/// side by side.
 ///
 /// Rendering is on demand: the view only redraws when a new frame arrives or
 /// a setting or the view size changes.
@@ -30,7 +31,6 @@ final class FrameRenderer {
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private let enhancer = Enhancer()
 
     private let lock = NSLock()
     private var latestFrame: CIImage?
@@ -40,20 +40,15 @@ final class FrameRenderer {
     private let views = NSHashTable<SurfaceView>.weakObjects()
 
     // Settings, only touched on the main thread (like `draw(in:)`).
-    var params = EnhanceParams.default { didSet { requestRedraw() } }
-    var mode = ViewMode.enhanced { didSet { requestRedraw() } }
+    var mode = ViewMode.sharpened { didSet { requestRedraw() } }
     /// Position of the compare divider as a fraction of the view width.
     var splitFraction: CGFloat = 0.5 { didSet { requestRedraw() } }
-    /// Measured edge width of the captured frames, used in auto mode.
-    var estimatedEdgeWidth: Double? { didSet { requestRedraw() } }
-    /// Show the model's restoration instead of the filter, once there is one.
-    var useModel = false { didSet { requestRedraw() } }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
-        self.ciContext = CIContext(mtlCommandQueue: queue, options: Enhancer.contextOptions)
+        self.ciContext = CIContext(mtlCommandQueue: queue, options: ImagePipeline.contextOptions)
     }
 
     func attach(to view: SurfaceView) {
@@ -135,7 +130,7 @@ final class FrameRenderer {
                         pixelFormat: MTLPixelFormat, commandBuffer: MTLCommandBuffer, viewName: String) {
         lock.lock()
         let frame = latestFrame
-        let restored = useModel ? latestRestored : nil
+        let restored = latestRestored
         lock.unlock()
 
         DebugLog.log(every: 1, key: "draw.\(viewName)",
@@ -170,14 +165,12 @@ final class FrameRenderer {
     /// Scales the frame to fit, centers it and applies the view mode.
     private func composeFrame(_ frame: CIImage, restored: CIImage?, in size: CGSize, backingScale: CGFloat) -> CIImage {
         let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
-        let params = self.params.resolved(estimatedEdgeWidth: estimatedEdgeWidth)
 
-        /// The model's restoration if there is one of the same size, else the filter.
-        func improved() -> CIImage {
-            if let restored, restored.extent.size == frame.extent.size {
-                return ImageScaling.lanczos(restored, scale: scale)
-            }
-            return enhancer.enhance(frame, scale: scale, params: params)
+        /// The model's restoration, or the original until the model has
+        /// caught up with a frame of this size (or if there is no model).
+        func sharpened() -> CIImage {
+            let image = restored.flatMap { $0.extent.size == frame.extent.size ? $0 : nil } ?? frame
+            return ImagePipeline.lanczos(image, scale: scale)
         }
 
         func placed(_ image: CIImage) -> CIImage {
@@ -188,17 +181,15 @@ final class FrameRenderer {
 
         switch mode {
         case .original:
-            return placed(ImageScaling.lanczos(frame, scale: scale))
-        case .enhanced:
-            return placed(improved())
+            return placed(ImagePipeline.lanczos(frame, scale: scale))
+        case .sharpened:
+            return placed(sharpened())
         case .split:
-            // Original on the left, enhanced on the right of the divider.
+            // Original on the left, sharpened on the right of the divider.
             // The divider line itself is drawn by the overlay's handle.
-            let original = placed(ImageScaling.lanczos(frame, scale: scale))
-            let enhanced = placed(improved())
-            let x = (size.width * splitFraction).rounded()
-            let right = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
-            return enhanced.cropped(to: right).composited(over: original)
+            let original = placed(ImagePipeline.lanczos(frame, scale: scale))
+            let right = CGRect(x: (size.width * splitFraction).rounded(), y: 0, width: size.width, height: size.height)
+            return placed(sharpened()).cropped(to: right).composited(over: original)
         }
     }
 }
