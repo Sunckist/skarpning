@@ -100,7 +100,7 @@ struct ControlPanelView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Stäng Skärpning!")
+            .help("Stäng Skaerpning!")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

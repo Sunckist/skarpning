@@ -107,7 +107,7 @@ final class AppModel: ObservableObject {
                 case .failed(let reason):
                     self.overlay?.hide()
                     let alert = NSAlert()
-                    alert.messageText = "Skärpning! kunde inte fånga fönstret"
+                    alert.messageText = "Skaerpning! kunde inte fånga fönstret"
                     alert.informativeText = reason
                     alert.runModal()
                     NSApp.terminate(nil)
