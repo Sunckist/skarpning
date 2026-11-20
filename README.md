@@ -106,6 +106,23 @@ passed through H.264 at a random quality, and paired with a crisp rendering
 at the receiver's window size. `--render-only` writes just the screens, to
 check the generator.
 
+Real pairs complement the synthetic data. With the shared window and the
+receiving meeting window side by side on one screen, take screenshots
+(e.g. `screencapture -x -D 1 testdata/pairs/$(date +%H%M%S).png` every few
+seconds while clicking around), then:
+
+```sh
+scripts/train.sh real-pairs              # -> build/dataset/real/{train,val}
+scripts/train.sh real-pairs --mix        # synthetic + real -> build/dataset/mixed
+scripts/train.sh train --variant medium --init build/models/medium-best.pt \
+    --name medium-real --data build/dataset/mixed --steps 8000 --lr 3e-4
+scripts/eval.sh --pairs build/dataset/real/val   # score the model on real shares
+```
+
+`real-pairs` matches the two views with SIFT, crops matching areas and skips
+screenshots where the receiver lagged behind. About one in eight pairs is
+kept for validation only.
+
 The loss is squared error in luma, chroma (weighted lower) and luma
 gradients. An L1 loss barely moves away from the input: for blurred text on
 a mostly flat background the median target is close to the blurred input.
