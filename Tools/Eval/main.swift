@@ -420,6 +420,7 @@ var outputDirectory = URL(fileURLWithPath: "build/eval")
 var imagePaths: [String] = []
 var imageScale: CGFloat = 1
 var crops: [CGRect] = []
+var benchmarkPaths: [String] = []
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -429,6 +430,7 @@ while let argument = arguments.popFirst() {
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
+    case "--benchmark-model": benchmarkPaths.append(arguments.popFirst() ?? "")
     case "--scale":
         guard let value = Double(arguments.popFirst() ?? "") else { fatalError("bad --scale") }
         imageScale = CGFloat(value)
@@ -454,6 +456,11 @@ while let argument = arguments.popFirst() {
         }
     default: fatalError("unknown argument \(argument)")
     }
+}
+
+if !benchmarkPaths.isEmpty {
+    benchmarkPaths.forEach { benchmarkModel(at: $0) }
+    exit(0)
 }
 
 try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
