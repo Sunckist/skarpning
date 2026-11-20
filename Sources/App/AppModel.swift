@@ -133,7 +133,7 @@ final class AppModel: ObservableObject {
 
     private func loadModel() {
         guard let url = Self.modelURL else {
-            modelStatus = .unavailable("No AI model in the app; see README")
+            modelStatus = .unavailable("Ingen AI-modell i appen, se README")
             return
         }
         loadedModelDate = Self.modificationDate(of: url)
