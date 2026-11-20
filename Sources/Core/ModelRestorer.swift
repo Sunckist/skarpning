@@ -175,7 +175,39 @@ final class ModelRestorer {
         }
         timings.output = Self.milliseconds(since: start)
         lastTimings = timings
-        return result
+        return Self.keepingFlatAreas(of: image, in: result)
+    }
+
+    // MARK: - Flat areas
+
+    /// Below this local contrast (max - min within a few pixels, averaged
+    /// over the channels) the input is kept as it is; above `fullContrast`
+    /// the model's output is used, with a blend in between.
+    static let flatContrast = 0.012
+    static let fullContrast = 0.04
+
+    /// Keeps the input in flat areas, such as empty backgrounds. The model
+    /// only has something to do near text and edges, and it shifts flat
+    /// colors slightly and differently per model, which showed as the whole
+    /// background changing color now and then.
+    static func keepingFlatAreas(of input: CIImage, in restored: CIImage) -> CIImage {
+        let extent = input.extent
+        let contrast = input.clampedToExtent()
+            .applyingFilter("CIMorphologyGradient", parameters: [kCIInputRadiusKey: 3])
+        let gain = 1 / (fullContrast - flatContrast)
+        let weight = CGFloat(gain / 3)
+        let mask = contrast.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: weight, y: weight, z: weight, w: 0),
+            "inputGVector": CIVector(x: weight, y: weight, z: weight, w: 0),
+            "inputBVector": CIVector(x: weight, y: weight, z: weight, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: -flatContrast * gain, y: -flatContrast * gain, z: -flatContrast * gain, w: 1),
+        ])
+        .applyingFilter("CIColorClamp")
+        return restored.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: input,
+            kCIInputMaskImageKey: mask,
+        ]).cropped(to: extent)
     }
 
     // MARK: - Buffers
