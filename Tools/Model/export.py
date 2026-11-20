@@ -55,10 +55,10 @@ def export(variant: str, weights: pathlib.Path | None, width: int, height: int, 
     out.parent.mkdir(parents=True, exist_ok=True)
     # Replace the package in one step: the app may be watching it and must
     # never load a half-written one.
-    staging = out.with_name(out.name + ".new")
+    staging = out.with_name(f"{name}.new.mlpackage")
     shutil.rmtree(staging, ignore_errors=True)
     mlmodel.save(str(staging))
-    previous = out.with_name(out.name + ".old")
+    previous = out.with_name(f"{name}.old.mlpackage")
     shutil.rmtree(previous, ignore_errors=True)
     if out.exists():
         out.rename(previous)
