@@ -26,6 +26,22 @@ final class AppModel: ObservableObject {
     /// whose macro plugin only ships with full Xcode.
     @Published var showsTuning = false
 
+    enum ModelStatus: Equatable {
+        case loading
+        case ready
+        case unavailable(String)
+    }
+
+    /// State of the restoration model (Resources/Restoration.mlpackage).
+    @Published private(set) var modelStatus = ModelStatus.loading
+    /// Restore frames with the model instead of the filter, when it is ready.
+    @Published var useModel: Bool {
+        didSet {
+            UserDefaults.standard.set(useModel, forKey: Self.useModelKey)
+            updateRendererModel()
+        }
+    }
+
     /// Show the enhanced image on top of the captured window instead of in
     /// the preview.
     @Published var overlayEnabled = false {
@@ -47,17 +63,30 @@ final class AppModel: ObservableObject {
     private var frameCount = 0
     private var fpsTimer: Timer?
 
+    // Model restoration, on its own queue. Only the latest frame is restored:
+    // frames that arrive while the model is busy replace the pending one.
+    private var restorer: ModelRestorer?
+    private let modelQueue = DispatchQueue(label: "sharpen.model", qos: .userInteractive)
+    private let restoreContext = CIContext(options: Enhancer.contextOptions)
+    private let pendingLock = NSLock()
+    private var pendingFrame: CIImage?
+    private var isRestoring = false
+
     private static let paramsKey = "EnhanceParams"
+    private static let useModelKey = "UseModel"
 
     init() {
         renderer = FrameRenderer()
         overlay = renderer.map(OverlayController.init)
         params = Self.loadParams()
+        useModel = UserDefaults.standard.object(forKey: Self.useModelKey) as? Bool ?? true
         renderer?.params = params
+        loadModel()
 
         capture.onFrame = { [weak self] image in
             guard let self else { return }
             self.renderer?.submit(image)
+            self.restoreIfEnabled(image)
             self.measureEdgeWidthIfDue(image)
             let size = image.extent.size
             DispatchQueue.main.async {
@@ -103,6 +132,73 @@ final class AppModel: ObservableObject {
 
     func resetParams() {
         params = .default
+    }
+
+    // MARK: - Model
+
+    private func loadModel() {
+        guard let url = Bundle.main.url(forResource: "Restoration", withExtension: "mlpackage") else {
+            modelStatus = .unavailable("No model in the app bundle")
+            return
+        }
+        modelQueue.async {
+            do {
+                let restorer = try ModelRestorer(contentsOf: url)
+                DispatchQueue.main.async {
+                    self.restorer = restorer
+                    self.modelStatus = .ready
+                    self.updateRendererModel()
+                }
+            } catch {
+                DispatchQueue.main.async { self.modelStatus = .unavailable(error.localizedDescription) }
+            }
+        }
+    }
+
+    private var isModelActive: Bool { useModel && modelStatus == .ready }
+
+    private func updateRendererModel() {
+        renderer?.useModel = isModelActive
+        // A static share delivers no new frames, so restore the current one.
+        if isModelActive, let frame = renderer?.currentFrame {
+            restoreIfEnabled(frame)
+        }
+    }
+
+    /// Queues `frame` for restoration. May be called from any thread.
+    private func restoreIfEnabled(_ frame: CIImage) {
+        guard let restorer, useModel else { return }
+        pendingLock.lock()
+        pendingFrame = frame
+        let start = !isRestoring
+        isRestoring = true
+        pendingLock.unlock()
+        guard start else { return }
+
+        modelQueue.async { [weak self] in
+            guard let self else { return }
+            while true {
+                self.pendingLock.lock()
+                guard let frame = self.pendingFrame else {
+                    self.isRestoring = false
+                    self.pendingLock.unlock()
+                    return
+                }
+                self.pendingFrame = nil
+                self.pendingLock.unlock()
+
+                let started = Date()
+                do {
+                    let restored = try restorer.restore(frame, context: self.restoreContext)
+                    self.renderer?.submitRestored(restored)
+                    DebugLog.log(every: 1, key: "model",
+                                 String(format: "model: restored %@ in %.0f ms", "\(frame.extent.size)",
+                                        Date().timeIntervalSince(started) * 1000))
+                } catch {
+                    DebugLog.log("model: restoration failed: \(error)")
+                }
+            }
+        }
     }
 
     /// Called on the capture queue for every new frame.
