@@ -155,10 +155,42 @@ final class AppModel: ObservableObject {
 
     /// The model to use: in development builds the one in build/models
     /// (Info.plist key SharpenModelPath), else the one in the app bundle.
-    private static var modelURL: URL? {
-        if let path = Bundle.main.object(forInfoDictionaryKey: "SharpenModelPath") as? String,
-           FileManager.default.fileExists(atPath: path) {
-            return URL(fileURLWithPath: path)
+    /// The folder with the development models (build/models), from the
+    /// Info.plist key SharpenModelPath; nil in a build without it.
+    private static var modelsDirectory: URL? {
+        guard let path = Bundle.main.object(forInfoDictionaryKey: "SharpenModelPath") as? String else { return nil }
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+        return FileManager.default.fileExists(atPath: directory.path) ? directory : nil
+    }
+
+    /// Names of the models in the development folder, for the developer
+    /// mode's model switch. "Restoration" is the default.
+    @Published private(set) var availableModels: [String] = []
+
+    /// The model to use, by name in the development folder.
+    @Published var selectedModel = "Restoration" {
+        didSet {
+            if selectedModel != oldValue { loadModel() }
+        }
+    }
+
+    private func refreshAvailableModels() {
+        guard let directory = Self.modelsDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return }
+        let names = files.filter { $0.pathExtension == "mlpackage" && !$0.lastPathComponent.contains(".new.")
+                                   && !$0.lastPathComponent.contains(".old.") }
+            .map { $0.deletingPathExtension().lastPathComponent }
+            .sorted { ($0 == "Restoration" ? "" : $0) < ($1 == "Restoration" ? "" : $1) }
+        if names != availableModels { availableModels = names }
+    }
+
+    /// The selected model in the development folder if there is one, else
+    /// the one in the app bundle.
+    private var modelURL: URL? {
+        if let directory = Self.modelsDirectory {
+            let url = directory.appendingPathComponent("\(selectedModel).mlpackage")
+            if FileManager.default.fileExists(atPath: url.path) { return url }
         }
         return Bundle.main.url(forResource: "Restoration", withExtension: "mlpackage")
     }
@@ -174,7 +206,8 @@ final class AppModel: ObservableObject {
     }
 
     private func loadModel() {
-        guard let url = Self.modelURL else {
+        refreshAvailableModels()
+        guard let url = modelURL else {
             modelStatus = .unavailable("Ingen AI-modell i appen, se README")
             return
         }
@@ -201,7 +234,9 @@ final class AppModel: ObservableObject {
         // Pick up newly trained models while running.
         if modelWatchTimer == nil {
             modelWatchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-                guard let self, let url = Self.modelURL,
+                guard let self else { return }
+                self.refreshAvailableModels()
+                guard let url = self.modelURL,
                       let date = Self.modificationDate(of: url), date != self.loadedModelDate
                 else { return }
                 self.loadModel()
