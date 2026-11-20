@@ -35,6 +35,13 @@ swiftc "${OPT_FLAGS[@]}" \
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+# The restoration model, if one has been trained and exported
+# (scripts/train.sh export --name Restoration ...). Compiled at launch.
+rm -rf "$APP/Contents/Resources/Restoration.mlpackage"
+if [[ -d build/models/Restoration.mlpackage ]]; then
+  cp -R build/models/Restoration.mlpackage "$APP/Contents/Resources/"
+fi
+
 # Ad-hoc signature. Without a stable signing identity macOS may ask for the
 # screen recording permission again after a rebuild.
 codesign --force --sign - "$APP" >/dev/null

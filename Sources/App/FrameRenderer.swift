@@ -31,6 +31,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
     private let lock = NSLock()
     private var latestFrame: CIImage?
+    /// The latest frame restored by the model; may lag behind `latestFrame`.
+    private var latestRestored: CIImage?
     /// The views drawn into: the preview and, in overlay mode, the overlay.
     private let views = NSHashTable<NSView>.weakObjects()
 
@@ -41,6 +43,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     var splitFraction: CGFloat = 0.5 { didSet { requestRedraw() } }
     /// Measured edge width of the captured frames, used in auto mode.
     var estimatedEdgeWidth: Double? { didSet { requestRedraw() } }
+    /// Show the model's restoration instead of the filter, once there is one.
+    var useModel = false { didSet { requestRedraw() } }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
@@ -85,9 +89,25 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         requestRedraw()
     }
 
+    /// Hands over a frame restored by the model. May be called from any thread.
+    func submitRestored(_ frame: CIImage) {
+        lock.lock()
+        latestRestored = frame
+        lock.unlock()
+        requestRedraw()
+    }
+
+    /// The most recent captured frame. May be called from any thread.
+    var currentFrame: CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestFrame
+    }
+
     func clear() {
         lock.lock()
         latestFrame = nil
+        latestRestored = nil
         lock.unlock()
         requestRedraw()
     }
@@ -149,6 +169,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
                         pixelFormat: MTLPixelFormat, commandBuffer: MTLCommandBuffer, viewName: String) {
         lock.lock()
         let frame = latestFrame
+        let restored = useModel ? latestRestored : nil
         lock.unlock()
 
         DebugLog.log(every: 1, key: "draw.\(viewName)",
@@ -161,7 +182,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
 
         var output = background
         if let frame, frame.extent.width > 0, frame.extent.height > 0 {
-            output = composeFrame(frame, in: size, backingScale: backingScale).composited(over: background)
+            output = composeFrame(frame, restored: restored, in: size, backingScale: backingScale)
+                .composited(over: background)
         }
 
         let destination = CIRenderDestination(
@@ -180,9 +202,17 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Scales the frame to fit, centers it and applies the view mode.
-    private func composeFrame(_ frame: CIImage, in size: CGSize, backingScale: CGFloat) -> CIImage {
+    private func composeFrame(_ frame: CIImage, restored: CIImage?, in size: CGSize, backingScale: CGFloat) -> CIImage {
         let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
         let params = self.params.resolved(estimatedEdgeWidth: estimatedEdgeWidth)
+
+        /// The model's restoration if there is one of the same size, else the filter.
+        func improved() -> CIImage {
+            if let restored, restored.extent.size == frame.extent.size {
+                return ImageScaling.lanczos(restored, scale: scale)
+            }
+            return enhancer.enhance(frame, scale: scale, params: params)
+        }
 
         func placed(_ image: CIImage) -> CIImage {
             let offset = CGPoint(x: ((size.width - image.extent.width) / 2).rounded(),
@@ -194,11 +224,11 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         case .original:
             return placed(ImageScaling.lanczos(frame, scale: scale))
         case .enhanced:
-            return placed(enhancer.enhance(frame, scale: scale, params: params))
+            return placed(improved())
         case .split:
             // Original on the left, enhanced on the right of the divider.
             let original = placed(ImageScaling.lanczos(frame, scale: scale))
-            let enhanced = placed(enhancer.enhance(frame, scale: scale, params: params))
+            let enhanced = placed(improved())
             let x = (size.width * splitFraction).rounded()
             let right = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
             let lineWidth = max(1, backingScale.rounded())
