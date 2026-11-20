@@ -1,5 +1,4 @@
 import AppKit
-import MetalKit
 
 /// Shows the enhanced image in a borderless, click-through window placed
 /// exactly on top of the captured window, so it works like a filter.
@@ -9,7 +8,7 @@ import MetalKit
 final class OverlayController {
     private let renderer: FrameRenderer
     private var window: NSWindow?
-    private var view: MTKView?
+    private var view: SurfaceView?
     private var timer: Timer?
 
     /// The captured window, found by matching its position on screen.
@@ -30,11 +29,14 @@ final class OverlayController {
         window.hasShadow = false
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
-        window.sharingType = .none
         window.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
         window.title = "Sharpen Overlay"
+        if DebugLog.isEnabled {
+            // Pink means the Metal view does not draw at all.
+            window.backgroundColor = .systemPink
+        }
 
-        let view = MTKView(frame: .zero)
+        let view = SurfaceView(frame: .zero)
         renderer.attach(to: view)
         window.contentView = view
 
@@ -72,6 +74,7 @@ final class OverlayController {
         }
         // Not found yet, or a different window was chosen.
         targetWindowID = Self.findWindow(matching: screenRect)
+        DebugLog.log("overlay: looked up window for \(screenRect): \(targetWindowID.map(String.init) ?? "not found")")
         track()
     }
 
@@ -94,14 +97,16 @@ final class OverlayController {
             return
         }
 
+        let wasVisible = window.isVisible
         let frame = Self.appKitFrame(fromDisplayRect: bounds)
+        let resized = window.frame.size != frame.size
         if window.frame != frame {
             window.setFrame(frame, display: false)
         }
 
         if let id = targetWindowID {
             window.level = .normal
-            if !isDirectlyAbove(id) {
+            if !isAbove(id) {
                 window.order(.above, relativeTo: Int(id))
             }
         } else {
@@ -110,16 +115,31 @@ final class OverlayController {
             window.level = .floating
             if !window.isVisible { window.orderFront(nil) }
         }
+
+        DebugLog.log(every: 1, key: "overlay.track",
+                     "overlay: target \(targetWindowID.map(String.init) ?? "nil"), reported \(reportedRect.map { "\($0)" } ?? "nil"), "
+                     + "frame \(window.frame), visible \(window.isVisible), number \(window.windowNumber), "
+                     + "above target \(targetWindowID.map(isAbove) ?? false), "
+                     + "view \(view.map { "\($0.frame), pixels \($0.pixelSize)" } ?? "nil")")
+
+        // The renderer only draws when a new frame arrives, and a static
+        // share delivers none, so the overlay must ask for it whenever it
+        // appears or changes size.
+        if !wasVisible || resized {
+            view?.needsDisplay = true
+        }
     }
 
-    /// Whether the overlay is the window right above `id`.
-    private func isDirectlyAbove(_ id: CGWindowID) -> Bool {
-        guard let window, window.isVisible,
-              let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]]
+    /// Whether the overlay is on screen and in front of the window `id`.
+    ///
+    /// Only then is the overlay reordered, so that windows the user brings
+    /// in front of the overlay stay there.
+    private func isAbove(_ id: CGWindowID) -> Bool {
+        guard let window, window.isVisible, window.windowNumber > 0,
+              let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow],
+                                                     CGWindowID(window.windowNumber)) as? [[String: Any]]
         else { return false }
-        // Front to back, so the last entry is the one directly above.
-        let nearest = above.last { ($0[kCGWindowLayer as String] as? Int) == 0 }
-        return (nearest?[kCGWindowNumber as String] as? Int) == window.windowNumber
+        return !above.contains { ($0[kCGWindowNumber as String] as? Int) == Int(id) }
     }
 
     // MARK: - Window server queries

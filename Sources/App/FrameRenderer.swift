@@ -17,8 +17,8 @@ enum ViewMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Draws the most recent captured frame into an `MTKView`, scaled to fit and
-/// enhanced according to the current settings.
+/// Draws the most recent captured frame into an `MTKView` or a `SurfaceView`,
+/// scaled to fit and enhanced according to the current settings.
 ///
 /// Rendering is on demand: the view only redraws when a new frame arrives or
 /// a setting or the view size changes.
@@ -32,7 +32,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     private let lock = NSLock()
     private var latestFrame: CIImage?
     /// The views drawn into: the preview and, in overlay mode, the overlay.
-    private let views = NSHashTable<MTKView>.weakObjects()
+    private let views = NSHashTable<NSView>.weakObjects()
 
     // Settings, only touched on the main thread (like `draw(in:)`).
     var params = EnhanceParams.default { didSet { requestRedraw() } }
@@ -62,10 +62,18 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         views.add(view)
     }
 
-    func detach(from view: MTKView) {
+    func attach(to view: SurfaceView) {
+        view.renderer = self
+        views.add(view)
+    }
+
+    func detach(from view: NSView) {
         views.remove(view)
-        if view.delegate === self {
+        if let view = view as? MTKView, view.delegate === self {
             view.delegate = nil
+        }
+        if let view = view as? SurfaceView, view.renderer === self {
+            view.renderer = nil
         }
     }
 
@@ -97,36 +105,78 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        let viewName = view.window?.title ?? "?"
+        guard let drawable = view.currentDrawable,
+              let commandBuffer = commandQueue.makeCommandBuffer()
+        else {
+            DebugLog.log(every: 1, key: "draw.nodrawable.\(viewName)",
+                         "draw [\(viewName)]: no drawable, drawable size \(view.drawableSize)")
+            return
+        }
+        let size = view.drawableSize
+        render(size: size, backingScale: view.window?.backingScaleFactor ?? 2,
+               to: { drawable.texture }, pixelFormat: view.colorPixelFormat,
+               commandBuffer: commandBuffer, viewName: viewName)
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+    }
+
+    /// Renders into the next free surface of `view` and shows it when the GPU
+    /// is done. Called by the view on the main thread.
+    func draw(in view: SurfaceView) {
+        let viewName = view.window?.title ?? "?"
+        let size = view.pixelSize
+        guard let buffer = view.takeBuffer(size: size, device: device) else {
+            DebugLog.log(every: 1, key: "draw.nobuffer.\(viewName)", "draw [\(viewName)]: no buffer for size \(size)")
+            return
+        }
+        guard let commandBuffer = commandQueue.makeCommandBuffer() else {
+            view.renderDidFinish()
+            return
+        }
+        render(size: size, backingScale: view.window?.backingScaleFactor ?? 2,
+               to: { buffer.texture }, pixelFormat: buffer.texture.pixelFormat,
+               commandBuffer: commandBuffer, viewName: viewName)
+        commandBuffer.addCompletedHandler { [weak view] _ in
+            DispatchQueue.main.async { view?.show(buffer) }
+        }
+        commandBuffer.commit()
+    }
+
+    /// Encodes rendering of the current frame, composed for a target of
+    /// `size` pixels, into `commandBuffer`.
+    private func render(size: CGSize, backingScale: CGFloat, to texture: @escaping () -> MTLTexture,
+                        pixelFormat: MTLPixelFormat, commandBuffer: MTLCommandBuffer, viewName: String) {
         lock.lock()
         let frame = latestFrame
         lock.unlock()
 
-        guard let drawable = view.currentDrawable,
-              let commandBuffer = commandQueue.makeCommandBuffer()
-        else { return }
-
-        let drawableSize = view.drawableSize
-        let target = CGRect(origin: .zero, size: drawableSize)
-        let background = CIImage(color: CIColor(red: 0.1, green: 0.1, blue: 0.1)).cropped(to: target)
+        DebugLog.log(every: 1, key: "draw.\(viewName)",
+                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.extent.size)" } ?? "nil"), mode \(mode)")
+        let target = CGRect(origin: .zero, size: size)
+        // Blue in debug mode: the view draws, but has no frame to show.
+        let backgroundColor = DebugLog.isEnabled
+            ? CIColor(red: 0, green: 0, blue: 0.6) : CIColor(red: 0.1, green: 0.1, blue: 0.1)
+        let background = CIImage(color: backgroundColor).cropped(to: target)
 
         var output = background
         if let frame, frame.extent.width > 0, frame.extent.height > 0 {
-            let backingScale = view.window?.backingScaleFactor ?? 2
-            output = composeFrame(frame, in: drawableSize, backingScale: backingScale).composited(over: background)
+            output = composeFrame(frame, in: size, backingScale: backingScale).composited(over: background)
         }
 
         let destination = CIRenderDestination(
-            width: Int(drawableSize.width),
-            height: Int(drawableSize.height),
-            pixelFormat: view.colorPixelFormat,
+            width: Int(size.width),
+            height: Int(size.height),
+            pixelFormat: pixelFormat,
             commandBuffer: commandBuffer,
-            mtlTextureProvider: { drawable.texture }
+            mtlTextureProvider: texture
         )
         destination.colorSpace = colorSpace
-        _ = try? ciContext.startTask(toRender: output, from: target, to: destination, at: .zero)
-
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
+        do {
+            _ = try ciContext.startTask(toRender: output, from: target, to: destination, at: .zero)
+        } catch {
+            DebugLog.log("draw [\(viewName)]: render failed: \(error)")
+        }
     }
 
     /// Scales the frame to fit, centers it and applies the view mode.

@@ -140,6 +140,12 @@ extension WindowCapture: SCStreamOutput {
               let pixelBuffer = sampleBuffer.imageBuffer
         else { return }
 
+        if DebugLog.isEnabled {
+            DebugLog.log(every: 1, key: "capture.frame",
+                         "capture: frame \(CVPixelBufferGetWidth(pixelBuffer))×\(CVPixelBufferGetHeight(pixelBuffer)), "
+                         + "mean brightness of samples \(Self.sampleBrightness(pixelBuffer))")
+        }
+
         var image = CIImage(cvPixelBuffer: pixelBuffer)
 
         // The window content may not fill the whole buffer (e.g. right after
@@ -163,6 +169,28 @@ extension WindowCapture: SCStreamOutput {
         }
 
         onFrame?(image)
+    }
+}
+
+extension WindowCapture {
+    /// Average brightness (0...255) of a grid of pixels, for diagnostics:
+    /// tells whether captured frames are black.
+    static func sampleBrightness(_ buffer: CVPixelBuffer) -> Int {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return -1 }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        var sum = 0, count = 0
+        for gy in 1..<10 {
+            for gx in 1..<10 {
+                let offset = (height * gy / 10) * bytesPerRow + (width * gx / 10) * 4
+                sum += (Int(pixels[offset]) + Int(pixels[offset + 1]) + Int(pixels[offset + 2])) / 3
+                count += 1
+            }
+        }
+        return sum / count
     }
 }
 

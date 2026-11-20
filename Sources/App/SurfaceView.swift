@@ -1,0 +1,117 @@
+import AppKit
+import IOSurface
+import Metal
+
+/// Shows rendered frames as the contents of a plain layer, rendering into a
+/// small pool of IOSurfaces.
+///
+/// Used for the overlay window, where an `MTKView` rendered and presented
+/// frames that never appeared on screen.
+final class SurfaceView: NSView {
+    struct Buffer {
+        let surface: IOSurface
+        let texture: MTLTexture
+    }
+
+    weak var renderer: FrameRenderer?
+
+    private var buffers: [Buffer] = []
+    private var nextBuffer = 0
+    private var isRendering = false
+    private var needsAnotherDraw = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.contentsGravity = .resize
+        layer?.isOpaque = true
+        if DebugLog.isEnabled {
+            // Orange means the layer is on screen but no frame reached it.
+            layer?.backgroundColor = NSColor.systemOrange.cgColor
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        guard let renderer else { return }
+        // One frame in flight at a time; a request in the meantime is
+        // handled when it is done.
+        guard !isRendering else {
+            needsAnotherDraw = true
+            return
+        }
+        renderer.draw(in: self)
+    }
+
+    /// The view size in pixels.
+    var pixelSize: CGSize {
+        let size = convertToBacking(bounds).size
+        return CGSize(width: size.width.rounded(), height: size.height.rounded())
+    }
+
+    /// A buffer of the given pixel size that is not on screen, or nil if one
+    /// cannot be created.
+    func takeBuffer(size: CGSize, device: MTLDevice) -> Buffer? {
+        let width = Int(size.width), height = Int(size.height)
+        guard width > 0, height > 0 else { return nil }
+        if buffers.first.map({ $0.texture.width != width || $0.texture.height != height }) ?? true {
+            // Three, so that neither the shown surface nor the one shown
+            // before it (which Core Animation may still hold) is written to.
+            buffers = (0..<3).compactMap { _ in Self.makeBuffer(width: width, height: height, device: device) }
+            nextBuffer = 0
+            guard buffers.count == 3 else {
+                buffers = []
+                return nil
+            }
+        }
+        let buffer = buffers[nextBuffer]
+        nextBuffer = (nextBuffer + 1) % buffers.count
+        isRendering = true
+        return buffer
+    }
+
+    /// Shows a rendered buffer. Call on the main thread once the GPU is done.
+    func show(_ buffer: Buffer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contents = buffer.surface
+        CATransaction.commit()
+        renderDidFinish()
+    }
+
+    /// Call on the main thread when a render taken with `takeBuffer` ends.
+    func renderDidFinish() {
+        isRendering = false
+        if needsAnotherDraw {
+            needsAnotherDraw = false
+            needsDisplay = true
+        }
+    }
+
+    private static func makeBuffer(width: Int, height: Int, device: MTLDevice) -> Buffer? {
+        let properties: [IOSurfacePropertyKey: Any] = [
+            .width: width,
+            .height: height,
+            .bytesPerElement: 4,
+            .bytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4),
+            .pixelFormat: kCVPixelFormatType_32BGRA,
+        ]
+        guard let surface = IOSurface(properties: properties) else { return nil }
+        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, CGColorSpace.sRGB)
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderWrite, .shaderRead]
+        descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        guard let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
+        else { return nil }
+        return Buffer(surface: surface, texture: texture)
+    }
+}

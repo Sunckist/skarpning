@@ -33,6 +33,16 @@ or changes stacking order, and is not part of the capture itself.
 The app is ad-hoc signed, so macOS may ask for screen recording permission
 again after a rebuild.
 
+To diagnose capture or overlay problems, start the binary with debug logging:
+
+```sh
+SHARPEN_DEBUG=1 build/Sharpen.app/Contents/MacOS/Sharpen
+```
+
+It logs captured frames, draws and the overlay position, and colors empty
+areas: blue where a view draws without a frame, orange or pink where the
+overlay does not draw at all.
+
 ## How it works
 
 Meeting apps send screen shares downscaled, with 4:2:0 chroma subsampling and
