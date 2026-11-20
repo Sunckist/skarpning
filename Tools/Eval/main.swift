@@ -328,6 +328,7 @@ var benchmarkPaths: [String] = []
 var codecSweep = false
 var modelPath = "build/models/Restoration.mlpackage"
 var benchmarkRestore = false
+var pairsDirectory: String?
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -336,6 +337,7 @@ while let argument = arguments.popFirst() {
     case "--model": modelPath = arguments.popFirst() ?? modelPath
     case "--benchmark-restore": benchmarkRestore = true
     case "--no-ocr": ocr = false
+    case "--pairs": pairsDirectory = arguments.popFirst()
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
     case "--benchmark-model": benchmarkPaths.append(arguments.popFirst() ?? "")
@@ -458,6 +460,30 @@ if benchmarkRestore {
         // Results kept for later drawing must not change afterwards.
         print(String(format: "  first result rendered again at the end: mean brightness %.1f", meanBrightness(results[0])))
     }
+    exit(0)
+}
+
+if let pairsDirectory {
+    // Real pairs from Tools/Model/real_pairs.py: the receiver's view
+    // (-sent) and the sender's original (-ref), at the same size.
+    let directory = URL(fileURLWithPath: pairsDirectory)
+    let references = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.hasSuffix("-ref.png") }
+        .sorted { $0.path < $1.path }
+    var before: [Double] = [], after: [Double] = [], gmsdBefore: [Double] = [], gmsdAfter: [Double] = []
+    for url in references {
+        let sentURL = URL(fileURLWithPath: url.path.replacingOccurrences(of: "-ref.png", with: "-sent.png"))
+        guard let reference = loadImage(url), let sent = loadImage(sentURL) else { continue }
+        let testCase = TestCase(name: url.lastPathComponent, reference: reference, degraded: sent, truth: "",
+                                referencePlanes: planes(reference))
+        let model = restored(sent)
+        let a = score(sent, testCase, ocr: false), b = score(model.image, testCase, ocr: false)
+        before.append(a.psnr); after.append(b.psnr); gmsdBefore.append(a.gmsd); gmsdAfter.append(b.gmsd)
+        print(String(format: "%@: PSNR %.2f -> %.2f dB, GMSD %.4f -> %.4f", url.lastPathComponent, a.psnr, b.psnr, a.gmsd, b.gmsd))
+    }
+    func mean(_ values: [Double]) -> Double { values.reduce(0, +) / Double(max(1, values.count)) }
+    print(String(format: "mean over %d pairs: PSNR %.2f -> %.2f dB, GMSD %.4f -> %.4f",
+                 before.count, mean(before), mean(after), mean(gmsdBefore), mean(gmsdAfter)))
     exit(0)
 }
 

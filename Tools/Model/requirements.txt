@@ -2,3 +2,4 @@ torch
 coremltools
 numpy
 pillow
+opencv-python-headless

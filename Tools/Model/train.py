@@ -144,6 +144,9 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--validate-every", type=int, default=1000)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--init", type=pathlib.Path,
+                        help="start from these weights (e.g. medium-best.pt) with a fresh schedule, to fine-tune")
+    parser.add_argument("--name", help="checkpoint name, by default the variant")
     parser.add_argument("--reset-best", action="store_true",
                         help="when resuming, forget the best validation score (after changing the validation set)")
     args = parser.parse_args()
@@ -162,6 +165,9 @@ def main() -> None:
     print(f"{len(train)} training and {len(val)} validation screens")
 
     model = sharpen_model.make(args.variant).to(device)
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location=device))
+        print(f"starting from {args.init}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     warmup = 1000
 
@@ -175,8 +181,9 @@ def main() -> None:
 
     models = ROOT / "build" / "models"
     models.mkdir(parents=True, exist_ok=True)
-    latest, best_path = models / f"{args.variant}.pt", models / f"{args.variant}-best.pt"
-    log_path = models / f"{args.variant}-log.jsonl"
+    name = args.name or args.variant
+    latest, best_path = models / f"{name}.pt", models / f"{name}-best.pt"
+    log_path = models / f"{name}-log.jsonl"
     step, best = 0, -1.0
     if args.resume and latest.exists():
         state = torch.load(latest, map_location=device)

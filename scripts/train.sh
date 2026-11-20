@@ -4,6 +4,7 @@
 #   scripts/train.sh setup              create .venv and download open source fonts
 #   scripts/train.sh dataset [args...]  generate training pairs (Tools/Dataset)
 #   scripts/train.sh train [args...]    train the restoration model (Tools/Model/train.py)
+#   scripts/train.sh real-pairs [args...]  make pairs from real share screenshots (Tools/Model/real_pairs.py)
 #   scripts/train.sh export [args...]   export models to Core ML
 set -euo pipefail
 
@@ -44,11 +45,14 @@ case "$command" in
     train)
         exec .venv/bin/python -u Tools/Model/train.py "$@"
         ;;
+    real-pairs)
+        exec .venv/bin/python Tools/Model/real_pairs.py "$@"
+        ;;
     export)
         exec .venv/bin/python Tools/Model/export.py "$@"
         ;;
     *)
-        sed -n '2,8p' "$0"
+        sed -n '2,9p' "$0"
         exit 2
         ;;
 esac
