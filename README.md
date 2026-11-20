@@ -1,12 +1,12 @@
-# Sharpen
+# Skärpning!
 
 A macOS app that makes blurry screen shares (Zoom, Slack huddles, Teams, …)
 easier to read on the receiving end, with a focus on code and text.
 
-Sharpen captures the meeting window with ScreenCaptureKit, restores each new
-frame with a small neural network on the Neural Engine and shows the result
-in a click-through overlay exactly on top of the meeting window, like a
-filter.
+Skärpning! (the project is called sharpen) captures the meeting window with
+ScreenCaptureKit, restores each new frame with a small neural network on the
+Neural Engine and shows the result in a click-through overlay exactly on top
+of the meeting window, like a filter. The user interface is in Swedish.
 
 ## Requirements
 
@@ -18,8 +18,8 @@ filter.
 ## Build and run
 
 ```sh
-scripts/build.sh          # release build -> build/Sharpen.app
-open build/Sharpen.app
+scripts/build.sh          # release build -> build/Skärpning.app
+open build/Skärpning.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
@@ -28,19 +28,19 @@ app prefers the file in `build/models` itself and reloads it when it
 changes, so a newly exported model is picked up without a rebuild or
 restart.
 
-The app's window is just a toolbar. Click **Choose Window…** and pick the
+The app's window is just a toolbar. Click **Välj fönster…** and pick the
 window that shows the screen share. The sharpened image is then shown in a
 borderless, click-through window placed exactly on top of the captured
 window. It follows the window when it moves, is resized or changes stacking
-order, and is not part of the capture itself. **Stop** removes it again.
+order, and is not part of the capture itself. **Stoppa** removes it again.
 
-From macOS 15.2, Sharpen captures the screen area the chosen window covers
+From macOS 15.2, the app captures the screen area the chosen window covers
 (without its own windows) rather than the window alone: some apps draw the
 shared screen in a separate layer on top of their window, e.g. Slack huddles,
 which a window capture gets as black. This needs the screen recording
 permission.
 
-**Compare** shows the original on the left and the sharpened image on the
+**Jämför** shows the original on the left and the sharpened image on the
 right of a divider, which has a handle on the overlay to drag it;
 **Original** shows the unprocessed capture.
 
@@ -54,7 +54,7 @@ To diagnose capture, model or overlay problems, start the binary with debug
 logging:
 
 ```sh
-SHARPEN_DEBUG=1 build/Sharpen.app/Contents/MacOS/Sharpen
+SHARPEN_DEBUG=1 build/Skärpning.app/Contents/MacOS/Sharpen
 ```
 
 It logs captured frames, restoration times, draws and the overlay position,

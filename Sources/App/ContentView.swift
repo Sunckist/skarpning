@@ -7,11 +7,11 @@ struct ContentView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(model.isCapturing ? "Change Window…" : "Choose Window…") { model.chooseWindow() }
+            Button(model.isCapturing ? "Byt fönster…" : "Välj fönster…") { model.chooseWindow() }
                 .keyboardShortcut("o")
                 .disabled(model.renderer == nil)
             if model.isCapturing {
-                Button("Stop") { model.stopCapture() }
+                Button("Stoppa") { model.stopCapture() }
             }
 
             status
@@ -20,7 +20,7 @@ struct ContentView: View {
 
             Spacer(minLength: 8)
 
-            Picker("View", selection: $model.mode) {
+            Picker("Visning", selection: $model.mode) {
                 ForEach(ViewMode.allCases) { mode in
                     Text(mode.title).tag(mode)
                 }
@@ -28,7 +28,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .help("Compare shows the original on the left and the sharpened image on the right of a divider. Drag its handle to move it.")
+            .help("Jämför visar originalet till vänster och den skärpta bilden till höger om en delningslinje. Dra i handtaget för att flytta den.")
             .disabled(!model.isCapturing)
         }
         .padding(.horizontal, 12)
@@ -39,14 +39,14 @@ struct ContentView: View {
     @ViewBuilder
     private var status: some View {
         if model.renderer == nil {
-            warning("Metal is not available on this Mac")
+            warning("Metal finns inte på den här datorn")
         } else if case .unavailable(let reason) = model.modelStatus {
             warning(reason)
         } else if case .failed(let reason) = model.captureState {
-            warning("Capture stopped: \(reason)")
+            warning("Inspelningen stoppades: \(reason)")
         } else if model.isCapturing {
             let size = model.sourceSize
-            Text("\(Int(size.width))×\(Int(size.height)) px · \(Int(model.framesPerSecond)) fps")
+            Text("\(Int(size.width))×\(Int(size.height)) px · \(Int(model.framesPerSecond)) bilder/s")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
