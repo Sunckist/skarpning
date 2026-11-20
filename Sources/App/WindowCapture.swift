@@ -5,7 +5,7 @@ import ScreenCaptureKit
 /// Captures the screen area a window covers and delivers each changed frame
 /// as a `CIImage`.
 ///
-/// The area is captured (without Skaerpning!'s own windows) rather than the
+/// The area is captured (without Skärpning!'s own windows) rather than the
 /// window alone: some apps draw content in separate windows or layers on top
 /// of their window, e.g. the shared screen in a Slack huddle, which a window
 /// capture misses. The area follows the window when it moves, is resized,

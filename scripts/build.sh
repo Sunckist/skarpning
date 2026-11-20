@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/Skaerpning.app with swiftc directly (no Xcode project needed;
+# Builds build/Skärpning.app with swiftc directly (no Xcode project needed;
 # the Command Line Tools are enough).
 #
 # Usage: scripts/build.sh [debug|release]   (default: release)
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macos14.0"
-APP="build/Skaerpning.app"
+APP="build/Skärpning.app"
 MODULE_CACHE="build/module-cache"
 
 case "$CONFIG" in
