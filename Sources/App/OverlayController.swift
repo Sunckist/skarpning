@@ -37,6 +37,14 @@ final class OverlayController {
 
     var isShown: Bool { window != nil }
 
+    /// Whether the overlay is on screen over the captured window (false
+    /// while the window is minimized, hidden or on another space).
+    private(set) var isTargetVisible = true {
+        didSet { if isTargetVisible != oldValue { onTargetVisibilityChange?() } }
+    }
+    /// Called on the main thread when `isTargetVisible` changes.
+    var onTargetVisibilityChange: (() -> Void)?
+
     func show() {
         guard window == nil else { return }
         let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -110,6 +118,7 @@ final class OverlayController {
                 // Minimized, hidden or on another space.
                 if window.isVisible { DebugLog.log("overlay: hidden, window \(id) is not on screen") }
                 window.orderOut(nil)
+                isTargetVisible = false
                 handle.hide()
                 controlPanel?.hide()
                 return
@@ -119,6 +128,7 @@ final class OverlayController {
         guard let bounds, bounds.width > 1, bounds.height > 1 else {
             if window.isVisible { DebugLog.log("overlay: hidden, no window bounds") }
             window.orderOut(nil)
+            isTargetVisible = false
             handle.hide()
             controlPanel?.hide()
             return
@@ -144,6 +154,7 @@ final class OverlayController {
             if !window.isVisible { window.orderFront(nil) }
         }
 
+        isTargetVisible = true
         if window.isVisible {
             controlPanel?.show(on: window.frame, above: window)
         }

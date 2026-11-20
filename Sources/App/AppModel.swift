@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
         didSet {
             renderer?.mode = mode
             updateCompareHandle()
+            updateRestorationNeeded()
         }
     }
     /// Position of the compare divider as a fraction of the width, moved by
@@ -74,6 +75,7 @@ final class AppModel: ObservableObject {
         overlay = renderer.map(OverlayController.init)
         overlay?.controlPanel = ControlPanel(model: self)
         overlay?.onDividerDrag = { [weak self] fraction in self?.splitFraction = fraction }
+        overlay?.onTargetVisibilityChange = { [weak self] in self?.updateRestorationNeeded() }
         loadModel()
 
         capture.onFrame = { [weak self] image in
@@ -218,9 +220,27 @@ final class AppModel: ObservableObject {
     }
 
     /// Queues `frame` for restoration. May be called from any thread.
+    /// Whether the restoration shows: not in Original mode, and not while
+    /// the overlay is hidden (window minimized or on another space). Guarded
+    /// by `pendingLock`.
+    private var isRestorationNeeded = true
+
+    /// Updates `isRestorationNeeded`; when it becomes true, the current frame
+    /// is restored, since a static share sends no new frames. Main thread.
+    private func updateRestorationNeeded() {
+        let needed = mode != .original && (overlay?.isTargetVisible ?? true)
+        pendingLock.lock()
+        let became = needed && !isRestorationNeeded
+        isRestorationNeeded = needed
+        pendingLock.unlock()
+        if became, let frame = renderer?.currentFrame {
+            restore(frame)
+        }
+    }
+
     private func restore(_ frame: CIImage) {
         pendingLock.lock()
-        guard let restorer else {
+        guard let restorer, isRestorationNeeded else {
             pendingLock.unlock()
             return
         }
