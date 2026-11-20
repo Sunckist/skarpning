@@ -26,17 +26,20 @@ class Restorer(nn.Module):
         self.body = nn.Sequential(*[
             layer
             for _ in range(blocks)
-            for layer in (nn.Conv2d(channels, channels, 3, padding=1), nn.ReLU(inplace=True))
+            for layer in (nn.Conv2d(channels, channels, 3, padding=1), nn.LeakyReLU(0.05, inplace=True))
         ])
         self.tail = nn.Conv2d(channels, packed, 3, padding=1)
         self.up = nn.PixelShuffle(unshuffle)
-        # Start as the identity, so training begins from the input frame.
-        nn.init.zeros_(self.tail.weight)
+        # Start close to the identity, so training begins from the input
+        # frame. Not exactly zero: then the inner layers get no gradient at
+        # first, Adam blows the noise up to full steps and units die (leaky
+        # activations guard against that too).
+        nn.init.normal_(self.tail.weight, std=1e-3)
         nn.init.zeros_(self.tail.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """x: (N, 3, H, W) RGB in 0...1, H and W even."""
-        features = torch.relu(self.head(self.down(x)))
+        features = nn.functional.leaky_relu(self.head(self.down(x)), 0.05)
         return x + self.up(self.tail(self.body(features)))
 
 
