@@ -22,6 +22,9 @@ final class ModelRestorer {
     private let pixelFormat: OSType
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private var tilePool: CVPixelBufferPool?
+    /// Our own copies of the model's outputs: Core ML reuses its output
+    /// buffers for later predictions, so they cannot be kept or shown later.
+    private var outputPool: CVPixelBufferPool?
 
     /// The padded frame, reused while the frame size stays the same.
     private var frameBuffer: CVPixelBuffer?
@@ -142,9 +145,9 @@ final class ModelRestorer {
             }
             let results = try model.predictions(fromBatch: MLArrayBatchProvider(array: inputs))
             for (position, tile) in tiles.enumerated() {
-                guard let output = results.features(at: position).featureValue(for: outputName)?.imageBufferValue else {
-                    throw RestorerError.noOutput
-                }
+                guard let modelOutput = results.features(at: position).featureValue(for: outputName)?.imageBufferValue
+                else { throw RestorerError.noOutput }
+                let output = try ownCopy(of: modelOutput)
                 outputs[tile.index] = output
                 previousTiles[tile.index] = (tile.input, output)
             }
@@ -176,6 +179,29 @@ final class ModelRestorer {
     }
 
     // MARK: - Buffers
+
+    private func ownCopy(of buffer: CVPixelBuffer) throws -> CVPixelBuffer {
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        if outputPool == nil {
+            outputPool = Self.makePool(width: width, height: height, format: CVPixelBufferGetPixelFormatType(buffer))
+        }
+        guard let pool = outputPool, let copy = Self.makeBuffer(pool: pool) else { throw RestorerError.noPixelBuffer }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        CVPixelBufferLockBaseAddress(copy, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(buffer, .readOnly)
+            CVPixelBufferUnlockBaseAddress(copy, [])
+        }
+        guard let source = CVPixelBufferGetBaseAddress(buffer), let destination = CVPixelBufferGetBaseAddress(copy) else {
+            throw RestorerError.noPixelBuffer
+        }
+        let sourceRow = CVPixelBufferGetBytesPerRow(buffer), destinationRow = CVPixelBufferGetBytesPerRow(copy)
+        let bytes = min(sourceRow, destinationRow)
+        for line in 0..<height {
+            memcpy(destination + line * destinationRow, source + line * sourceRow, bytes)
+        }
+        return copy
+    }
 
     private func copy(from frame: CVPixelBuffer, x: Int, y: Int, to tile: CVPixelBuffer) {
         CVPixelBufferLockBaseAddress(tile, [])
