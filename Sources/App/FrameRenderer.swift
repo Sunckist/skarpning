@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import IOSurface
 import Metal
 
 /// In the order of the toolbar buttons, which matches Compare's layout:
@@ -118,10 +119,33 @@ final class FrameRenderer {
         render(size: size, backingScale: view.window?.backingScaleFactor ?? 2,
                to: { buffer.texture }, pixelFormat: buffer.texture.pixelFormat,
                commandBuffer: commandBuffer, viewName: viewName)
-        commandBuffer.addCompletedHandler { [weak view] _ in
+        commandBuffer.addCompletedHandler { [weak view] commandBuffer in
+            if DebugLog.isEnabled {
+                DebugLog.log(every: 1, key: "draw.done.\(viewName)",
+                             "draw [\(viewName)]: GPU status \(commandBuffer.status.rawValue), "
+                             + "error \(commandBuffer.error.map { "\($0)" } ?? "none"), "
+                             + "surface \(IOSurfaceGetID(buffer.surface)) brightness \(Self.brightness(of: buffer.surface))")
+            }
             DispatchQueue.main.async { view?.show(buffer) }
         }
         commandBuffer.commit()
+    }
+
+    /// Average brightness (0...255) of a grid of pixels in a BGRA surface,
+    /// for diagnostics.
+    static func brightness(of surface: IOSurface) -> Int {
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        let pixels = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
+        var sum = 0, count = 0
+        for y in stride(from: 0, to: surface.height, by: 16) {
+            for x in stride(from: 0, to: surface.width, by: 16) {
+                let offset = y * surface.bytesPerRow + x * 4
+                sum += (Int(pixels[offset]) + Int(pixels[offset + 1]) + Int(pixels[offset + 2])) / 3
+                count += 1
+            }
+        }
+        return count > 0 ? sum / count : -1
     }
 
     /// Encodes rendering of the current frame, composed for a target of
@@ -134,7 +158,8 @@ final class FrameRenderer {
         lock.unlock()
 
         DebugLog.log(every: 1, key: "draw.\(viewName)",
-                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.extent.size)" } ?? "nil"), mode \(mode)")
+                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.extent)" } ?? "nil"), "
+                     + "restored \(restored.map { "\($0.extent)" } ?? "nil"), mode \(mode)")
         let target = CGRect(origin: .zero, size: size)
         // Blue in debug mode: the view draws, but has no frame to show.
         let backgroundColor = DebugLog.isEnabled

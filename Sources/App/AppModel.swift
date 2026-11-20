@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
         capture.onFrame = { [weak self] image in
             guard let self else { return }
             self.renderer?.submit(image)
+            DebugLog.saveImage(self.restoreContext.createCGImage(image, from: image.extent), name: "capture")
             self.restore(image)
             let size = image.extent.size
             DispatchQueue.main.async {
@@ -135,6 +136,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Average brightness (0...255) of `image`, for diagnostics.
+    private func meanBrightness(_ image: CIImage) -> Double {
+        guard DebugLog.isEnabled else { return 0 }
+        let average = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        restoreContext.render(average, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                              format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 3
+    }
+
     /// Queues `frame` for restoration. May be called from any thread.
     private func restore(_ frame: CIImage) {
         pendingLock.lock()
@@ -166,9 +177,11 @@ final class AppModel: ObservableObject {
                     self.renderer?.submitRestored(restored)
                     let timings = restorer.lastTimings
                     DebugLog.log(every: 1, key: "model",
-                                 String(format: "model: restored %@ in %.0f ms (%d/%d tiles changed, prediction %.0f ms)",
-                                        "\(frame.extent.size)", Date().timeIntervalSince(started) * 1000,
-                                        timings.changedTiles, timings.tiles, timings.prediction))
+                                 String(format: "model: restored %@ in %.0f ms (%d/%d tiles changed, prediction %.0f ms), "
+                                        + "mean brightness in %.0f, out %.0f, extent out %@",
+                                        "\(frame.extent)", Date().timeIntervalSince(started) * 1000,
+                                        timings.changedTiles, timings.tiles, timings.prediction,
+                                        self.meanBrightness(frame), self.meanBrightness(restored), "\(restored.extent)"))
                 } catch {
                     DebugLog.log("model: restoration failed: \(error)")
                 }
