@@ -17,10 +17,18 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var mode: ViewMode = .enhanced {
-        didSet { renderer?.mode = mode }
+        didSet {
+            renderer?.mode = mode
+            updateCompareHandle()
+        }
     }
-    @Published var splitFraction: CGFloat = 0.5 {
-        didSet { renderer?.splitFraction = splitFraction }
+    /// Position of the compare divider as a fraction of the width, moved by
+    /// dragging its handle on the overlay.
+    private var splitFraction: CGFloat = 0.5 {
+        didSet {
+            renderer?.splitFraction = splitFraction
+            updateCompareHandle()
+        }
     }
     /// Whether the tuning popover is shown. Kept here rather than in `@State`,
     /// whose macro plugin only ships with full Xcode.
@@ -39,15 +47,6 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(useModel, forKey: Self.useModelKey)
             updateRendererModel()
-        }
-    }
-
-    /// Show the enhanced image on top of the captured window instead of in
-    /// the preview.
-    @Published var overlayEnabled = false {
-        didSet {
-            guard overlayEnabled != oldValue else { return }
-            if overlayEnabled { overlay?.show() } else { overlay?.hide() }
         }
     }
 
@@ -81,6 +80,7 @@ final class AppModel: ObservableObject {
         params = Self.loadParams()
         useModel = UserDefaults.standard.object(forKey: Self.useModelKey) as? Bool ?? true
         renderer?.params = params
+        overlay?.onDividerDrag = { [weak self] fraction in self?.splitFraction = fraction }
         loadModel()
 
         capture.onFrame = { [weak self] image in
@@ -103,11 +103,15 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.captureState = state
-                if state != .capturing {
+                if state == .capturing {
+                    // The sharpened image is shown on top of the captured window.
+                    self.mode = .enhanced
+                    self.overlay?.show()
+                } else {
+                    self.overlay?.hide()
                     self.renderer?.clear()
                     self.sourceSize = .zero
                     self.measuredEdgeWidth = nil
-                    self.overlayEnabled = false
                     self.renderer?.estimatedEdgeWidth = nil
                 }
             }
@@ -132,6 +136,10 @@ final class AppModel: ObservableObject {
 
     func resetParams() {
         params = .default
+    }
+
+    private func updateCompareHandle() {
+        overlay?.compareFraction = mode == .split ? splitFraction : nil
     }
 
     // MARK: - Model

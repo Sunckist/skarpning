@@ -1,28 +1,31 @@
+import AppKit
 import CoreImage
-import MetalKit
+import Metal
 
+/// In the order of the toolbar buttons, which matches Compare's layout:
+/// original on the left, sharpened on the right.
 enum ViewMode: String, CaseIterable, Identifiable {
-    case enhanced
-    case split
     case original
+    case split
+    case enhanced
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .enhanced: "Enhanced"
-        case .split: "Compare"
         case .original: "Original"
+        case .split: "Compare"
+        case .enhanced: "Sharpened"
         }
     }
 }
 
-/// Draws the most recent captured frame into an `MTKView` or a `SurfaceView`,
+/// Draws the most recent captured frame into the overlay's `SurfaceView`,
 /// scaled to fit and enhanced according to the current settings.
 ///
 /// Rendering is on demand: the view only redraws when a new frame arrives or
 /// a setting or the view size changes.
-final class FrameRenderer: NSObject, MTKViewDelegate {
+final class FrameRenderer {
     let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
@@ -33,8 +36,8 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
     private var latestFrame: CIImage?
     /// The latest frame restored by the model; may lag behind `latestFrame`.
     private var latestRestored: CIImage?
-    /// The views drawn into: the preview and, in overlay mode, the overlay.
-    private let views = NSHashTable<NSView>.weakObjects()
+    /// The views drawn into (the overlay).
+    private let views = NSHashTable<SurfaceView>.weakObjects()
 
     // Settings, only touched on the main thread (like `draw(in:)`).
     var params = EnhanceParams.default { didSet { requestRedraw() } }
@@ -51,19 +54,6 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         self.device = device
         self.commandQueue = queue
         self.ciContext = CIContext(mtlCommandQueue: queue, options: Enhancer.contextOptions)
-        super.init()
-    }
-
-    func attach(to view: MTKView) {
-        view.device = device
-        view.delegate = self
-        view.colorPixelFormat = .bgra8Unorm
-        view.colorspace = colorSpace
-        view.framebufferOnly = false
-        view.isPaused = true
-        view.enableSetNeedsDisplay = true
-        view.clearColor = MTLClearColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
-        views.add(view)
     }
 
     func attach(to view: SurfaceView) {
@@ -71,12 +61,9 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         views.add(view)
     }
 
-    func detach(from view: NSView) {
+    func detach(from view: SurfaceView) {
         views.remove(view)
-        if let view = view as? MTKView, view.delegate === self {
-            view.delegate = nil
-        }
-        if let view = view as? SurfaceView, view.renderer === self {
+        if view.renderer === self {
             view.renderer = nil
         }
     }
@@ -118,28 +105,7 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    // MARK: - MTKViewDelegate
-
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        view.needsDisplay = true
-    }
-
-    func draw(in view: MTKView) {
-        let viewName = view.window?.title ?? "?"
-        guard let drawable = view.currentDrawable,
-              let commandBuffer = commandQueue.makeCommandBuffer()
-        else {
-            DebugLog.log(every: 1, key: "draw.nodrawable.\(viewName)",
-                         "draw [\(viewName)]: no drawable, drawable size \(view.drawableSize)")
-            return
-        }
-        let size = view.drawableSize
-        render(size: size, backingScale: view.window?.backingScaleFactor ?? 2,
-               to: { drawable.texture }, pixelFormat: view.colorPixelFormat,
-               commandBuffer: commandBuffer, viewName: viewName)
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
-    }
+    // MARK: - Drawing
 
     /// Renders into the next free surface of `view` and shows it when the GPU
     /// is done. Called by the view on the main thread.
@@ -227,16 +193,12 @@ final class FrameRenderer: NSObject, MTKViewDelegate {
             return placed(improved())
         case .split:
             // Original on the left, enhanced on the right of the divider.
+            // The divider line itself is drawn by the overlay's handle.
             let original = placed(ImageScaling.lanczos(frame, scale: scale))
             let enhanced = placed(improved())
             let x = (size.width * splitFraction).rounded()
             let right = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
-            let lineWidth = max(1, backingScale.rounded())
-            let divider = CIImage(color: CIColor(red: 1, green: 0.8, blue: 0, alpha: 0.9))
-                .cropped(to: CGRect(x: x - lineWidth / 2, y: 0, width: lineWidth, height: size.height))
-            return divider
-                .composited(over: enhanced.cropped(to: right))
-                .composited(over: original)
+            return enhanced.cropped(to: right).composited(over: original)
         }
     }
 }

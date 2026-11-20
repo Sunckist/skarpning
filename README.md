@@ -4,7 +4,9 @@ A macOS app that makes blurry screen shares (Zoom, Slack huddles, Teams, …)
 easier to read on the receiving end, with a focus on code and text.
 
 Sharpen captures the meeting window with ScreenCaptureKit, runs each new frame
-through a GPU image pipeline and shows the result in its own window.
+through a GPU image pipeline (or a small neural network) and shows the result
+in a click-through overlay exactly on top of the meeting window, like a
+filter.
 
 ## Requirements
 
@@ -20,15 +22,16 @@ open build/Sharpen.app
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
 
-Click **Choose Window…** and pick the window that shows the screen share. Use
-**Compare** to see the original (left) and the enhanced image (right) side by
-side; drag in the preview to move the divider. The slider button opens the
-tuning settings.
+The app's window is just a toolbar. Click **Choose Window…** and pick the
+window that shows the screen share. The enhanced image is then shown in a
+borderless, click-through window placed exactly on top of the captured
+window. It follows the window when it moves, is resized or changes stacking
+order, and is not part of the capture itself. **Stop** removes it again.
 
-**Overlay** shows the enhanced image in a borderless, click-through window
-placed exactly on top of the captured window, so it works like a filter
-instead of a copy. The overlay follows the window when it moves, is resized
-or changes stacking order, and is not part of the capture itself.
+**Compare** shows the original on the left and the sharpened image on the
+right of a divider, which has a handle on the overlay to drag it;
+**Original** shows the unprocessed capture. The slider button opens the tuning settings, including
+the switch between the AI restoration model and the filter.
 
 The app is ad-hoc signed, so macOS may ask for screen recording permission
 again after a rebuild.
