@@ -1,9 +1,8 @@
 import AppKit
-import SwiftUI
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var window: NSWindow?
+    private var model: AppModel?
 
     static func main() {
         let app = NSApplication.shared
@@ -15,31 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-
-        // A toolbar-sized window that follows the size of its content.
-        let content = NSHostingView(rootView: ContentView())
-        content.sizingOptions = [.intrinsicContentSize]
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: content.fittingSize),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Skärpning!"
-        window.contentView = content
-        // Only the position is restored; the size comes from the content.
-        window.setFrameAutosaveName("SharpenToolbarWindow")
-        if !window.setFrameUsingName("SharpenToolbarWindow") {
-            window.center()
-        }
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
-
+        NSApp.applicationIconImage = AppIcon.applicationIcon()
+        // No window of its own: the window picker first, then the overlay
+        // and a small control panel on the chosen window.
+        let model = AppModel()
+        self.model = model
         NSApp.activate(ignoringOtherApps: true)
+        model.chooseWindow()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        // The app has no regular windows; it quits from the control panel.
+        false
     }
 
     private func makeMainMenu() -> NSMenu {
@@ -56,14 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Avsluta Skärpning!", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
-
-        let windowItem = NSMenuItem()
-        let windowMenu = NSMenu(title: "Fönster")
-        windowMenu.addItem(withTitle: "Minimera", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Stäng", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowItem.submenu = windowMenu
-        mainMenu.addItem(windowItem)
-        NSApp.windowsMenu = windowMenu
 
         return mainMenu
     }

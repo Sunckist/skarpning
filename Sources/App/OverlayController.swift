@@ -11,6 +11,8 @@ final class OverlayController {
     private var view: SurfaceView?
     private var timer: Timer?
     private let handle = DividerHandle()
+    /// The app's controls, docked at the top of the captured window.
+    var controlPanel: ControlPanel?
 
     /// Position of the compare divider as a fraction of the width, or nil
     /// when not comparing. Shows a draggable handle on the divider.
@@ -74,6 +76,7 @@ final class OverlayController {
             renderer.detach(from: view)
         }
         handle.hide()
+        controlPanel?.hide()
         window?.orderOut(nil)
         window = nil
         view = nil
@@ -108,6 +111,7 @@ final class OverlayController {
                 if window.isVisible { DebugLog.log("overlay: hidden, window \(id) is not on screen") }
                 window.orderOut(nil)
                 handle.hide()
+                controlPanel?.hide()
                 return
             }
             bounds = info.bounds
@@ -116,6 +120,7 @@ final class OverlayController {
             if window.isVisible { DebugLog.log("overlay: hidden, no window bounds") }
             window.orderOut(nil)
             handle.hide()
+            controlPanel?.hide()
             return
         }
 
@@ -139,6 +144,9 @@ final class OverlayController {
             if !window.isVisible { window.orderFront(nil) }
         }
 
+        if window.isVisible {
+            controlPanel?.show(on: window.frame, above: window)
+        }
         if let compareFraction, window.isVisible {
             handle.show(at: compareFraction, in: window.frame, above: window)
         } else {
