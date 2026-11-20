@@ -344,6 +344,7 @@ var crops: [CGRect] = []
 var benchmarkPaths: [String] = []
 var codecSweep = false
 var modelPath: String?
+var benchmarkRestore = false
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -352,6 +353,7 @@ while let argument = arguments.popFirst() {
     case "--calibrate": calibrate = true
     case "--codec-sweep": codecSweep = true
     case "--model": modelPath = arguments.popFirst()
+    case "--benchmark-restore": benchmarkRestore = true
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
@@ -433,6 +435,34 @@ func evaluateImage(at path: String) {
         savePNG(sideBySide([original, output] + (modelOutput.map { [$0.image] } ?? []), crop: scaled, magnification: 2),
                 to: outputDirectory.appendingPathComponent("\(name)-crop\(index + 1).png"))
     }
+}
+
+if benchmarkRestore {
+    // Times model restoration of whole frames, step by step.
+    guard let restorer else { fatalError("--benchmark-restore needs --model") }
+    for path in imagePaths {
+        guard let image = loadImage(URL(fileURLWithPath: path)) else { fatalError("cannot read \(path)") }
+        let input = CIImage(cgImage: image)
+        var totals: [Double] = []
+        for iteration in 0..<10 {
+            // Every other run has no previous frame, so all tiles are restored;
+            // in the runs between, the same frame repeats and no tile changed.
+            let cold = iteration % 2 == 0
+            if cold { restorer.reset() }
+            let start = DispatchTime.now().uptimeNanoseconds
+            let output = try restorer.restore(input, context: ciContext)
+            // Render the result, as the app does when it draws.
+            _ = ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)
+            let total = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            if iteration >= 2, cold { totals.append(total) }
+            let t = restorer.lastTimings
+            print(String(format: "%@ %d×%d: %d/%d tiles changed, input %.1f ms, prediction %.1f ms, output %.1f ms, total with render %.1f ms",
+                         (path as NSString).lastPathComponent, image.width, image.height,
+                         t.changedTiles, t.tiles, t.input, t.prediction, t.output, total))
+        }
+        print(String(format: "  median total with all tiles changed %.1f ms", totals.sorted()[totals.count / 2]))
+    }
+    exit(0)
 }
 
 if !imagePaths.isEmpty {
