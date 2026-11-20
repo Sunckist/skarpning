@@ -13,7 +13,7 @@ swiftc -O \
   -target "$(uname -m)-apple-macos14.0" \
   -module-name SharpenEval \
   -module-cache-path build/module-cache \
-  Sources/Core/*.swift Tools/Eval/*.swift \
+  Sources/Core/*.swift Tools/Shared/*.swift Tools/Eval/*.swift \
   -o build/eval/sharpen-eval
 
 build/eval/sharpen-eval "$@"
