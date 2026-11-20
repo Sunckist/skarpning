@@ -110,3 +110,25 @@ metrics; the tool prints how much text Apple Vision finds and how confident it
 is, which is only a rough proxy. `--scale` simulates viewing the share larger
 or smaller. `testdata/` is ignored by git, since screenshots of colleagues'
 screens usually contain things that should not be published.
+
+## Restoration model (work in progress)
+
+`Tools/Model` holds a small residual CNN for restoring screen share frames,
+trained in PyTorch and run with Core ML. It needs `uv`
+(`brew install uv`); `scripts/train.sh setup` creates `.venv` with Python 3.13,
+since coremltools has no wheels for newer versions.
+
+```sh
+scripts/train.sh export                                  # all size variants -> build/models/
+scripts/eval.sh --benchmark-model build/models/medium.mlpackage
+```
+
+The benchmark measures the time per frame on the Neural Engine and the GPU.
+On an M4 Pro at 1760×1176, an untrained model takes:
+
+| variant | parameters | Neural Engine | GPU   |
+|---------|-----------:|--------------:|------:|
+| tiny    |     12,764 |        6.7 ms | 3.8 ms |
+| small   |     62,444 |        7.9 ms | 11 ms |
+| medium  |    176,700 |         14 ms | 35 ms |
+| large   |    383,180 |         26 ms | 57 ms |

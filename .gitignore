@@ -2,3 +2,6 @@
 .DS_Store
 .claude/settings.local.json
 /testdata/
+/.venv/
+/.python/
+__pycache__/
