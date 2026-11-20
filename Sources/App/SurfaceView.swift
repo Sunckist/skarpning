@@ -16,7 +16,9 @@ final class SurfaceView: NSView {
     weak var renderer: FrameRenderer?
 
     private var buffers: [Buffer] = []
-    private var nextBuffer = 0
+    /// The surface currently set as the layer's contents.
+    private var shown: IOSurface?
+    private static let maximumBuffers = 6
     private var isRendering = false
     private var needsAnotherDraw = false
 
@@ -25,7 +27,7 @@ final class SurfaceView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         layer?.contentsGravity = .resize
-        layer?.isOpaque = true
+        layer?.isOpaque = false
         if DebugLog.isEnabled {
             // Orange means the layer is on screen but no frame reached it.
             layer?.backgroundColor = NSColor.systemOrange.cgColor
@@ -62,17 +64,23 @@ final class SurfaceView: NSView {
         let width = Int(size.width), height = Int(size.height)
         guard width > 0, height > 0 else { return nil }
         if buffers.first.map({ $0.texture.width != width || $0.texture.height != height }) ?? true {
-            // Three, so that neither the shown surface nor the one shown
-            // before it (which Core Animation may still hold) is written to.
-            buffers = (0..<3).compactMap { _ in Self.makeBuffer(width: width, height: height, device: device) }
-            nextBuffer = 0
-            guard buffers.count == 3 else {
-                buffers = []
-                return nil
-            }
+            buffers = []
+            shown = nil
         }
-        let buffer = buffers[nextBuffer]
-        nextBuffer = (nextBuffer + 1) % buffers.count
+        // A surface the window server still composites from must not be
+        // written to, or a half-rendered frame shows as flicker. Take one
+        // that is not shown and not in use, or make another.
+        let free = buffers.first { buffer in
+            buffer.surface !== shown && !IOSurfaceIsInUse(buffer.surface)
+        }
+        guard let buffer = free ?? (buffers.count < Self.maximumBuffers
+                                        ? Self.makeBuffer(width: width, height: height, device: device) : nil)
+        else {
+            // All busy: try again shortly.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in self?.needsDisplay = true }
+            return nil
+        }
+        if free == nil { buffers.append(buffer) }
         isRendering = true
         return buffer
     }
@@ -83,6 +91,7 @@ final class SurfaceView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.contents = buffer.surface
+        shown = buffer.surface
         CATransaction.commit()
         renderDidFinish()
     }

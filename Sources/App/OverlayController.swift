@@ -38,7 +38,11 @@ final class OverlayController {
     func show() {
         guard window == nil else { return }
         let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isOpaque = true
+        // Not opaque, although every pixel drawn is: macOS would otherwise
+        // count the captured window as covered, and apps like Slack
+        // (Chromium) may then throttle how they draw it.
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.hasShadow = false
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
