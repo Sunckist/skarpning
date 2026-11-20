@@ -111,17 +111,39 @@ final class AppModel: ObservableObject {
 
     // MARK: - Model
 
+    /// The model to use: in development builds the one in build/models
+    /// (Info.plist key SharpenModelPath), else the one in the app bundle.
+    private static var modelURL: URL? {
+        if let path = Bundle.main.object(forInfoDictionaryKey: "SharpenModelPath") as? String,
+           FileManager.default.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return Bundle.main.url(forResource: "Restoration", withExtension: "mlpackage")
+    }
+
+    /// When the model file was last loaded, to notice a newly exported one.
+    private var loadedModelDate: Date?
+    private var modelWatchTimer: Timer?
+
+    private static func modificationDate(of url: URL) -> Date? {
+        // The manifest is rewritten with every export.
+        let manifest = url.appendingPathComponent("Manifest.json")
+        return (try? manifest.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
     private func loadModel() {
-        guard let url = Bundle.main.url(forResource: "Restoration", withExtension: "mlpackage") else {
+        guard let url = Self.modelURL else {
             modelStatus = .unavailable("No AI model in the app; see README")
             return
         }
+        loadedModelDate = Self.modificationDate(of: url)
         modelQueue.async {
             do {
                 let restorer = try ModelRestorer(contentsOf: url)
                 self.pendingLock.lock()
                 self.restorer = restorer
                 self.pendingLock.unlock()
+                DebugLog.log("model: loaded \(url.path)")
                 DispatchQueue.main.async {
                     self.modelStatus = .ready
                     // A static share delivers no new frames, so restore the
@@ -132,6 +154,15 @@ final class AppModel: ObservableObject {
                 }
             } catch {
                 DispatchQueue.main.async { self.modelStatus = .unavailable(error.localizedDescription) }
+            }
+        }
+        // Pick up newly trained models while running.
+        if modelWatchTimer == nil {
+            modelWatchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                guard let self, let url = Self.modelURL,
+                      let date = Self.modificationDate(of: url), date != self.loadedModelDate
+                else { return }
+                self.loadModel()
             }
         }
     }

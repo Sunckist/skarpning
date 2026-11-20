@@ -12,6 +12,7 @@ model is exported with a tile size, e.g. --size 512x512.
 
 import argparse
 import pathlib
+import shutil
 
 import coremltools as ct
 import torch
@@ -52,7 +53,17 @@ def export(variant: str, weights: pathlib.Path | None, width: int, height: int, 
     )
     out = ROOT / "build" / "models" / f"{name}.mlpackage"
     out.parent.mkdir(parents=True, exist_ok=True)
-    mlmodel.save(str(out))
+    # Replace the package in one step: the app may be watching it and must
+    # never load a half-written one.
+    staging = out.with_name(out.name + ".new")
+    shutil.rmtree(staging, ignore_errors=True)
+    mlmodel.save(str(staging))
+    previous = out.with_name(out.name + ".old")
+    shutil.rmtree(previous, ignore_errors=True)
+    if out.exists():
+        out.rename(previous)
+    staging.rename(out)
+    shutil.rmtree(previous, ignore_errors=True)
     return out
 
 
