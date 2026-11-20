@@ -13,6 +13,10 @@ struct Palette {
     var accent: CGColor
     var highlight: CGColor
     var syntax: [TokenRole: CGColor]
+    /// Italic or bold per token role, like editor themes do.
+    var styles: [TokenRole: CTFontSymbolicTraits]
+    /// Background of highlighted words (other usages, search results).
+    var wordHighlight: CGColor
 
     func color(_ role: TokenRole) -> CGColor { syntax[role] ?? text }
 }
@@ -269,7 +273,7 @@ struct ScreenGenerator {
                     y = block.maxY + px(8)
                 } else {
                     for line in wrap(text.paragraph(sentences: Int.random(in: 1...4, using: &random)), font: font, width: maxWidth) {
-                        drawString(line, font: font, color: palette.text, at: CGPoint(x: left, y: y + height * 0.8))
+                        drawProse(line, font: font, color: palette.text, at: CGPoint(x: left, y: y + height * 0.8))
                         y += height
                     }
                 }
@@ -325,7 +329,7 @@ struct ScreenGenerator {
                         if index == 0 {
                             fill(CGRect(x: left + px(8), y: y - CTFontGetSize(font) * 0.45, width: px(5), height: px(5)), palette.text, radius: px(2.5))
                         }
-                        drawString(line, font: font, color: palette.text, at: CGPoint(x: left + px(26), y: y))
+                        drawProse(line, font: font, color: palette.text, at: CGPoint(x: left + px(26), y: y))
                     }
                 }
                 y += height * 0.5
@@ -343,7 +347,7 @@ struct ScreenGenerator {
             } else {
                 for line in wrap(text.paragraph(sentences: Int.random(in: 1...5, using: &random)), font: font, width: width) {
                     y += height
-                    drawString(line, font: font, color: palette.text, at: CGPoint(x: left, y: y))
+                    drawProse(line, font: font, color: palette.text, at: CGPoint(x: left, y: y))
                 }
                 y += height * 0.6
             }
@@ -410,6 +414,14 @@ struct ScreenGenerator {
         syntax[.plain] = hsl(hue, tint, textL)
         syntax[.punctuation] = hsl(hue, tint, textL)
 
+        var styles: [TokenRole: CTFontSymbolicTraits] = [:]
+        if random.chance(0.5) { styles[.comment] = .traitItalic }
+        if random.chance(0.35) { styles[.function] = .traitItalic }
+        if random.chance(0.15) { styles[.type] = .traitItalic }
+        if random.chance(0.1) { styles[.string] = .traitItalic }
+        if random.chance(0.3) { styles[.keyword] = .traitBold }
+        if random.chance(0.1) { styles[.function] = [styles[.function] ?? [], .traitBold] }
+
         let panelShift = Double.random(in: 0.03...0.08, using: &random) * (dark ? 1 : -1)
         let coloredSidebar = random.chance(0.3)
         let sidebarL = coloredSidebar ? Double.random(in: 0.15...0.35, using: &random) : backgroundL + panelShift * Double.random(in: 0...1.5, using: &random)
@@ -424,7 +436,11 @@ struct ScreenGenerator {
             dim: hsl(hue, tint, (backgroundL + textL) / 2),
             accent: hsl(Double.random(in: 0..<1, using: &random), 0.6, dark ? 0.45 : 0.55),
             highlight: hsl(hue, tint + 0.1, backgroundL + panelShift * 0.7),
-            syntax: syntax
+            syntax: syntax,
+            styles: styles,
+            wordHighlight: random.chance(0.6)
+                ? hsl(hue, tint, backgroundL + (dark ? 1 : -1) * Double.random(in: 0.08...0.2, using: &random))
+                : hsl(Double.random(in: 0..<1, using: &random), 0.5, dark ? 0.3 : 0.82)
         )
     }
 
@@ -464,6 +480,29 @@ struct ScreenGenerator {
 
     private func boldVariant(_ font: CTFont) -> CTFont {
         CTFontCreateCopyWithSymbolicTraits(font, 0, nil, .traitBold, .traitBold) ?? font
+    }
+
+    /// The font with `traits` (italic and/or bold). Fonts without an italic
+    /// get a synthetic oblique, as macOS apps show them.
+    private func styled(_ font: CTFont, _ traits: CTFontSymbolicTraits) -> CTFont {
+        guard !traits.isEmpty else { return font }
+        if let exact = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, traits, traits) {
+            return exact
+        }
+        var base = font
+        if traits.contains(.traitBold) { base = boldVariant(base) }
+        guard traits.contains(.traitItalic) else { return base }
+        if let italic = CTFontCreateCopyWithSymbolicTraits(base, 0, nil, .traitItalic, .traitItalic) {
+            return italic
+        }
+        // By name: CTFontCreateWithName never returns NULL, unlike creating
+        // a copy with a matrix, which fails for some fonts. System fonts
+        // (names starting with a dot) cannot be created by name, but they
+        // have real italics.
+        let name = CTFontCopyPostScriptName(base) as String
+        guard !name.hasPrefix(".") else { return base }
+        var skew = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+        return CTFontCreateWithName(name as CFString, CTFontGetSize(base), &skew)
     }
 
     private func lineHeight(_ font: CTFont) -> CGFloat {
@@ -519,12 +558,45 @@ struct ScreenGenerator {
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
 
-    private func drawTokens(_ tokens: TokenLine, font: CTFont, at point: CGPoint,
-                            plainColor: CGColor? = nil, colored: Bool = true) {
+    private mutating func drawTokens(_ tokens: TokenLine, font: CTFont, at point: CGPoint,
+                                     plainColor: CGColor? = nil, colored: Bool = true) {
         let string = NSMutableAttributedString()
+        var highlighted: [NSRange] = []
         for token in tokens {
             let color = colored ? palette.color(token.role) : (plainColor ?? palette.text)
-            string.append(attributed(token.text, font: font, color: color))
+            let traits = colored ? palette.styles[token.role] ?? [] : []
+            // Words with a background, like other usages of a symbol.
+            if colored, token.role != .punctuation, !token.text.allSatisfy({ $0 == " " }), random.chance(0.03) {
+                highlighted.append(NSRange(location: string.length, length: (token.text as NSString).length))
+            }
+            string.append(attributed(token.text, font: styled(font, traits), color: color))
+        }
+        let line = CTLineCreateWithAttributedString(string)
+        for range in highlighted {
+            let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
+            let end = CTLineGetOffsetForStringIndex(line, range.location + range.length, nil)
+            let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
+            fill(CGRect(x: point.x + start - px(1), y: point.y - ascent - px(1), width: end - start + px(2),
+                        height: ascent + descent + px(2)),
+                 palette.wordHighlight, radius: random.chance(0.5) ? px(2) : 0)
+        }
+        context.textPosition = point
+        CTLineDraw(line, context)
+    }
+
+    /// Draws a line of prose with a few words in italic or bold.
+    private mutating func drawProse(_ text: String, font: CTFont, color: CGColor, at point: CGPoint) {
+        let string = NSMutableAttributedString()
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        var style: CTFontSymbolicTraits = []
+        for (index, word) in words.enumerated() {
+            // Emphasis spans one to a few words.
+            if style.isEmpty {
+                if random.chance(0.03) { style = .traitItalic } else if random.chance(0.03) { style = .traitBold }
+            } else if random.chance(0.5) {
+                style = []
+            }
+            string.append(attributed(String(word) + (index < words.count - 1 ? " " : ""), font: styled(font, style), color: color))
         }
         context.textPosition = point
         CTLineDraw(CTLineCreateWithAttributedString(string), context)

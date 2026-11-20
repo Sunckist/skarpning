@@ -139,6 +139,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--validate-every", type=int, default=1000)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--reset-best", action="store_true",
+                        help="when resuming, forget the best validation score (after changing the validation set)")
     args = parser.parse_args()
 
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -173,8 +175,8 @@ def main() -> None:
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
         scheduler.load_state_dict(state["scheduler"])
-        step, best = state["step"], state["best"]
-        print(f"resumed at step {step}, best validation PSNR {best:.2f} dB")
+        step, best = state["step"], -1.0 if args.reset_best else state["best"]
+        print(f"resumed at step {step}" + ("" if args.reset_best else f", best validation PSNR {best:.2f} dB"))
 
     started, running = time.time(), 0.0
     while step < args.steps:
