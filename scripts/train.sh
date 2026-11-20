@@ -21,9 +21,10 @@ case "$command" in
         curl -fsSL -o build/fonts/jetbrains-mono.zip \
             https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
         unzip -o -q -j -d build/fonts build/fonts/jetbrains-mono.zip \
-            fonts/ttf/JetBrainsMono-Regular.ttf fonts/ttf/JetBrainsMono-Bold.ttf
+            fonts/ttf/JetBrainsMono-Regular.ttf fonts/ttf/JetBrainsMono-Bold.ttf \
+            fonts/ttf/JetBrainsMono-Italic.ttf fonts/ttf/JetBrainsMono-BoldItalic.ttf
         rm build/fonts/jetbrains-mono.zip
-        for font in lato/Lato-Regular.ttf lato/Lato-Bold.ttf; do
+        for font in lato/Lato-Regular.ttf lato/Lato-Bold.ttf lato/Lato-Italic.ttf; do
             curl -fsSL -o "build/fonts/$(basename "$font")" "https://github.com/google/fonts/raw/main/ofl/$font"
         done
         curl -fsSL -o build/fonts/Inter.ttf \
