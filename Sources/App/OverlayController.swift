@@ -101,6 +101,7 @@ final class OverlayController {
         if let id = targetWindowID {
             guard let info = Self.info(of: id), info.isOnScreen else {
                 // Minimized, hidden or on another space.
+                if window.isVisible { DebugLog.log("overlay: hidden, window \(id) is not on screen") }
                 window.orderOut(nil)
                 handle.hide()
                 return
@@ -108,6 +109,7 @@ final class OverlayController {
             bounds = info.bounds
         }
         guard let bounds, bounds.width > 1, bounds.height > 1 else {
+            if window.isVisible { DebugLog.log("overlay: hidden, no window bounds") }
             window.orderOut(nil)
             handle.hide()
             return
@@ -123,6 +125,7 @@ final class OverlayController {
         if let id = targetWindowID {
             window.level = .normal
             if !isAbove(id) {
+                DebugLog.log("overlay: reordered above window \(id)")
                 window.order(.above, relativeTo: Int(id))
             }
         } else {
