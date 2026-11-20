@@ -5,6 +5,7 @@
 #   scripts/train.sh dataset [args...]  generate training pairs (Tools/Dataset)
 #   scripts/train.sh train [args...]    train the restoration model (Tools/Model/train.py)
 #   scripts/train.sh real-pairs [args...]  make pairs from real share screenshots (Tools/Model/real_pairs.py)
+#   scripts/train.sh grow [args...]     grow trained weights into a larger variant (Tools/Model/grow.py)
 #   scripts/train.sh export [args...]   export models to Core ML
 set -euo pipefail
 
@@ -48,11 +49,14 @@ case "$command" in
     real-pairs)
         exec .venv/bin/python Tools/Model/real_pairs.py "$@"
         ;;
+    grow)
+        exec .venv/bin/python Tools/Model/grow.py "$@"
+        ;;
     export)
         exec .venv/bin/python Tools/Model/export.py "$@"
         ;;
     *)
-        sed -n '2,9p' "$0"
+        sed -n '2,10p' "$0"
         exit 2
         ;;
 esac
