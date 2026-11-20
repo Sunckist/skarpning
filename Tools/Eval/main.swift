@@ -12,6 +12,10 @@
 //           a proxy for readability; lower is better
 //
 // Usage: sharpen-eval [--sweep] [--no-ocr] [--out DIR] [--set name=value ...]
+//        sharpen-eval --image PATH [--scale S] [--crop x,y,w,h ...] [--set ...]
+//
+// With --image, real screenshots are enhanced instead (no reference, so only
+// comparison crops and OCR statistics).
 
 import AppKit
 import CoreImage
@@ -230,6 +234,21 @@ func recognizedText(_ image: CGImage) -> String {
     return lines.joined(separator: "\n")
 }
 
+/// OCR statistics for images without ground truth: how much text Vision finds
+/// and how confident it is. Only a rough proxy for readability.
+func ocrStatistics(_ image: CGImage) -> (characters: Int, confidence: Double) {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    try? VNImageRequestHandler(cgImage: image).perform([request])
+    let candidates = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+    let characters = candidates.map { $0.string.filter { !$0.isWhitespace }.count }.reduce(0, +)
+    guard characters > 0 else { return (0, 0) }
+    // Confidence weighted by the number of characters in each line.
+    let weighted = candidates.map { Double($0.confidence) * Double($0.string.filter { !$0.isWhitespace }.count) }
+    return (characters, weighted.reduce(0, +) / Double(characters))
+}
+
 func normalizedForOCR(_ text: String) -> [Character] {
     Array(text.filter { !$0.isWhitespace })
 }
@@ -296,8 +315,14 @@ let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 let ciContext = CIContext(options: Enhancer.contextOptions)
 let enhancer = Enhancer()
 
-func enhanced(_ image: CGImage, params: EnhanceParams) -> CGImage {
-    let output = enhancer.enhance(CIImage(cgImage: image), scale: 1, params: params)
+func enhanced(_ image: CGImage, params: EnhanceParams, scale: CGFloat = 1) -> CGImage {
+    let output = enhancer.enhance(CIImage(cgImage: image), scale: scale, params: params)
+    return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
+}
+
+/// What the app shows in Original mode: the frame scaled with Lanczos.
+func scaledOriginal(_ image: CGImage, scale: CGFloat) -> CGImage {
+    let output = ImageScaling.lanczos(CIImage(cgImage: image), scale: scale)
     return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
 }
 
@@ -379,6 +404,9 @@ var params = EnhanceParams.default
 var sweep = false
 var ocr = true
 var outputDirectory = URL(fileURLWithPath: "build/eval")
+var imagePaths: [String] = []
+var imageScale: CGFloat = 1
+var crops: [CGRect] = []
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -386,6 +414,14 @@ while let argument = arguments.popFirst() {
     case "--sweep": sweep = true
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
+    case "--image": imagePaths.append(arguments.popFirst() ?? "")
+    case "--scale":
+        guard let value = Double(arguments.popFirst() ?? "") else { fatalError("bad --scale") }
+        imageScale = CGFloat(value)
+    case "--crop":
+        let values = (arguments.popFirst() ?? "").split(separator: ",").compactMap { Double($0) }
+        guard values.count == 4 else { fatalError("--crop expects x,y,width,height") }
+        crops.append(CGRect(x: values[0], y: values[1], width: values[2], height: values[3]))
     case "--set":
         let pair = (arguments.popFirst() ?? "").split(separator: "=")
         guard pair.count == 2, let value = Double(pair[1]) else { fatalError("bad --set") }
@@ -402,6 +438,45 @@ while let argument = arguments.popFirst() {
 }
 
 try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+/// Real screenshots have no reference: write original | enhanced crops (in
+/// coordinates of the input image, top left origin) and OCR statistics.
+func evaluateImage(at path: String) {
+    let url = URL(fileURLWithPath: path)
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { fatalError("cannot read \(path)") }
+
+    let original = scaledOriginal(image, scale: imageScale)
+    let output = enhanced(image, params: params, scale: imageScale)
+    let name = url.deletingPathExtension().lastPathComponent
+    print("\(name) (\(image.width)×\(image.height), scale \(imageScale))")
+
+    if ocr {
+        let before = ocrStatistics(original), after = ocrStatistics(output)
+        print(String(format: "  original: %5d characters, mean confidence %.3f", before.characters, before.confidence))
+        print(String(format: "  enhanced: %5d characters, mean confidence %.3f", after.characters, after.confidence))
+    }
+
+    savePNG(output, to: outputDirectory.appendingPathComponent("\(name)-enhanced.png"))
+    let regions = crops.isEmpty
+        ? [CGRect(x: image.width / 4, y: image.height / 4, width: image.width / 4, height: image.height / 8)]
+        : crops
+    for (index, region) in regions.enumerated() {
+        let scaled = CGRect(x: region.minX * imageScale, y: region.minY * imageScale,
+                            width: region.width * imageScale, height: region.height * imageScale).integral
+        savePNG(sideBySide([original, output], crop: scaled, magnification: 2),
+                to: outputDirectory.appendingPathComponent("\(name)-crop\(index + 1).png"))
+    }
+}
+
+if !imagePaths.isEmpty {
+    print("params: " + describe(params))
+    imagePaths.forEach(evaluateImage)
+    print("images (original | enhanced): \(outputDirectory.path)")
+    exit(0)
+}
+
 let cases = makeCases()
 
 if sweep {
