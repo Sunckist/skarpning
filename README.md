@@ -1,9 +1,9 @@
-# Skärpning!
+# Skaerpning!
 
 A macOS app that makes blurry screen shares (Zoom, Slack huddles, Teams, …)
 easier to read on the receiving end, with a focus on code and text.
 
-Skärpning! (the project is called sharpen) captures the meeting window with
+Skaerpning! ("Skärpning!", the project is called sharpen) captures the meeting window with
 ScreenCaptureKit, restores each new frame with a small neural network on the
 Neural Engine and shows the result in a click-through overlay exactly on top
 of the meeting window, like a filter. The user interface is in Swedish.
