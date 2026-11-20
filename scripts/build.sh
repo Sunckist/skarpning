@@ -34,6 +34,12 @@ swiftc "${OPT_FLAGS[@]}" \
   -o "$APP/Contents/MacOS/Sharpen"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# The app icon, drawn by the same code as the Dock icon at run time, as an
+# .icns file for Finder, Spotlight and Raycast.
+swiftc -O -swift-version 5 -target "$TARGET" -module-name MakeIcon -module-cache-path "$MODULE_CACHE" \
+  Sources/App/AppIcon.swift Tools/Icon/main.swift -o build/make-icon
+build/make-icon "$APP/Contents/Resources/AppIcon.icns"
 # Development builds load the model from build/models directly and reload
 # it when it changes, so a newly trained model needs no rebuild.
 plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
