@@ -19,3 +19,52 @@ open build/Sharpen.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
+
+Click **Choose Window…** and pick the window that shows the screen share. Use
+**Compare** to see the original (left) and the enhanced image (right) side by
+side; drag in the preview to move the divider. The slider button opens the
+tuning settings.
+
+The app is ad-hoc signed, so macOS may ask for screen recording permission
+again after a rebuild.
+
+## How it works
+
+Meeting apps send screen shares downscaled, with 4:2:0 chroma subsampling and
+at a low bitrate. Text ends up with soft edges, color fringes around colored
+text, and ringing/block noise. The pipeline (`Sources/Core/Enhancer.swift`)
+undoes as much of that as possible without inventing detail:
+
+1. **Clean up and color edges:** a guided filter with luma as the guide.
+   Per window, color is fitted as a linear function of luma, which realigns
+   blurred color edges with the sharper luma edges, and luma is smoothed
+   edge-preservingly to remove compression noise.
+2. **Scaling** to the view size with Lanczos.
+3. **Crisp edges:** transitions are steepened within the local luma min/max,
+   plus optional unsharp masking clamped to the same range (no halos).
+
+The kernels are Metal source compiled at runtime by Core Image, so no `metal`
+compiler (full Xcode) is needed to build.
+
+## Evaluation
+
+```sh
+scripts/eval.sh                   # score the defaults, write comparison images
+scripts/eval.sh --sweep           # grid search over the parameters
+scripts/eval.sh --set denoise=0.8 --set radius=4
+```
+
+The evaluation tool (`Tools/Eval`) renders crisp reference screens (syntax
+highlighted code in dark and light themes, and prose), degrades them like a
+meeting app does (downscale, JPEG round trip as a stand-in for the video codec,
+upscale back to window size), enhances them and compares with the reference:
+
+- **PSNR** (luma) – pixel error, higher is better
+- **GMSD** (luma) – gradient similarity deviation, sensitive to soft or
+  misplaced edges, lower is better
+- **chroma PSNR** – color error, higher is better
+- **CER** – character error rate of Apple Vision OCR against the source text,
+  a proxy for readability, lower is better
+
+Comparison images (reference | degraded | enhanced) and magnified crops are
+written to `build/eval/`. The tool needs GPU access.
