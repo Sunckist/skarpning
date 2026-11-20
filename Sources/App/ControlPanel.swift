@@ -79,6 +79,18 @@ struct ControlPanelView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help("Jämför visar originalet till vänster och den skärpta bilden till höger om en linje som kan dras.")
+
+                if model.availableModels.count > 1 {
+                    Picker("Modell", selection: $model.selectedModel) {
+                        ForEach(model.availableModels, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Vilken modell i build/models som används")
+                }
             } else {
                 Toggle("", isOn: $model.isSharpening)
                     .toggleStyle(AccentSwitchStyle())
