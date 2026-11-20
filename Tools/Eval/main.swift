@@ -1,8 +1,8 @@
 // sharpen-eval: offline quality check of the enhancement pipeline.
 //
 // Renders crisp reference "screens" (code and prose), degrades them the way a
-// meeting app does (downscale, chroma-subsampled lossy compression, upscale
-// back to window size), runs the enhancer and compares against the reference.
+// meeting app does (downscale, H.264 round trip, upscale back to window size),
+// runs the enhancer and compares against the reference.
 //
 // Metrics (on luma):
 //   PSNR  - higher is better
@@ -200,19 +200,24 @@ func makeCases() -> [TestCase] {
         NSAttributedString(string: proseSample, attributes: [.font: prose, .foregroundColor: theme.text])
     }
 
-    let specs: [(String, NSAttributedString, Theme, String, Double, Double)] = [
-        ("dark-code-mild", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample, 0.62, 0.55),
-        ("dark-code-harsh", highlighted(codeSample, theme: darkTheme, font: code11), darkTheme, codeSample, 0.5, 0.3),
-        ("light-code-harsh", highlighted(codeSample, theme: lightTheme, font: code11), lightTheme, codeSample, 0.5, 0.3),
-        ("light-prose-harsh", proseText(lightTheme), lightTheme, proseSample, 0.45, 0.3),
+    let specs: [(String, NSAttributedString, Theme, String, ShareDegradation)] = [
+        ("dark-code-mild", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample,
+         ShareDegradation(scale: 0.62, quality: 0.4)),
+        ("dark-code-harsh", highlighted(codeSample, theme: darkTheme, font: code11), darkTheme, codeSample,
+         ShareDegradation(scale: 0.5, quality: 0.25)),
+        ("light-code-harsh", highlighted(codeSample, theme: lightTheme, font: code11), lightTheme, codeSample,
+         ShareDegradation(scale: 0.5, quality: 0.25)),
+        ("light-prose-harsh", proseText(lightTheme), lightTheme, proseSample,
+         ShareDegradation(scale: 0.45, quality: 0.25)),
         // Resembles real Zoom shares of a large screen: heavily downscaled,
         // so very soft, but with moderate compression.
-        ("dark-code-zoom", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample, 0.38, 0.6),
+        ("dark-code-zoom", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample,
+         ShareDegradation(scale: 0.38, quality: 0.4)),
     ]
-    return specs.map { name, text, theme, truth, scale, quality in
+    return specs.map { name, text, theme, truth, degradation in
         let reference = render(text, background: theme.background, size: canvas)
         return TestCase(name: name, reference: reference,
-                        degraded: degrade(reference, scale: scale, quality: quality),
+                        degraded: degrade(reference, degradation).image,
                         truth: truth, referencePlanes: planes(reference))
     }
 }
@@ -321,12 +326,14 @@ var imagePaths: [String] = []
 var imageScale: CGFloat = 1
 var crops: [CGRect] = []
 var benchmarkPaths: [String] = []
+var codecSweep = false
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
     switch argument {
     case "--sweep": sweep = true
     case "--calibrate": calibrate = true
+    case "--codec-sweep": codecSweep = true
     case "--no-ocr": ocr = false
     case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
     case "--image": imagePaths.append(arguments.popFirst() ?? "")
@@ -404,6 +411,23 @@ if !imagePaths.isEmpty {
 }
 
 let cases = makeCases()
+
+if codecSweep {
+    // How much each H.264 setting sends and loses, before the enhancer.
+    for testCase in cases.prefix(2) {
+        print(testCase.name)
+        for scale in [0.38, 0.5, 0.62] {
+            for quality in [0.1, 0.25, 0.4, 0.6, 0.8] {
+                let result = degrade(testCase.reference, ShareDegradation(scale: scale, quality: quality))
+                let size = sentSize(for: CGSize(width: testCase.reference.width, height: testCase.reference.height), scale: scale)
+                let bitsPerPixel = Double(result.bytes * 8) / Double(size.width * size.height)
+                print(String(format: "  scale %.2f quality %.2f: %6d bytes (%.3f bits/pixel)  ", scale, quality,
+                             result.bytes, bitsPerPixel) + describe(score(result.image, testCase, ocr: ocr)))
+            }
+        }
+    }
+    exit(0)
+}
 
 if calibrate {
     // Relates the estimated edge width of each degraded case to the edgeWidth

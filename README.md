@@ -77,6 +77,7 @@ scripts/eval.sh                   # score the defaults, write comparison images
 scripts/eval.sh --sweep           # grid search over the parameters
 scripts/eval.sh --set denoise=0.8 --set radius=4
 scripts/eval.sh --calibrate       # measured edge width vs. fixed edge widths
+scripts/eval.sh --codec-sweep     # bits sent and quality lost per H.264 setting
 ```
 
 `--set edgeWidth=3` uses a fixed edge width, `--set edgeWidth=auto` (the
@@ -84,8 +85,9 @@ default) the measured one.
 
 The evaluation tool (`Tools/Eval`) renders crisp reference screens (syntax
 highlighted code in dark and light themes, and prose), degrades them like a
-meeting app does (downscale, JPEG round trip as a stand-in for the video codec,
-upscale back to window size), enhances them and compares with the reference:
+meeting app does (downscale, H.264 round trip through VideoToolbox with 4:2:0
+chroma, upscale back to window size), enhances them and compares with the
+reference:
 
 - **PSNR** (luma) – pixel error, higher is better
 - **GMSD** (luma) – gradient similarity deviation, sensitive to soft or

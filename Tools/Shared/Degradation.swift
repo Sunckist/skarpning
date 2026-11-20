@@ -1,7 +1,5 @@
 import CoreGraphics
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
 // Degradation of crisp screens the way a meeting app's screen share does.
 
@@ -15,20 +13,29 @@ func resample(_ image: CGImage, to size: CGSize, quality: CGInterpolationQuality
     return context.makeImage()!
 }
 
-/// JPEG uses 4:2:0 chroma subsampling and block DCT quantization, which is a
-/// reasonable stand-in for a low-bitrate H.264 key frame.
-func jpegRoundTrip(_ image: CGImage, quality: Double) -> CGImage {
-    let data = NSMutableData()
-    let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-    CGImageDestinationFinalize(destination)
-    let source = CGImageSourceCreateWithData(data, nil)!
-    return CGImageSourceCreateImageAtIndex(source, 0, nil)!
+/// How a screen share is degraded on the way from the sender's screen to
+/// the receiver's window.
+struct ShareDegradation {
+    /// Size of the sent video relative to the receiver's window.
+    var scale: Double
+    /// H.264 encoder quality, 0...1.
+    var quality: Double
+    /// Number of encoded frames of the static screen; later frames are
+    /// predicted from earlier ones, as in a real share.
+    var frames: Int = 1
+    /// Filter the receiving app scales the video with.
+    var upscaling: CGInterpolationQuality = .medium
 }
 
-func degrade(_ reference: CGImage, scale: Double, quality: Double) -> CGImage {
+/// The sent video size for a window of `size`, rounded to even dimensions.
+func sentSize(for size: CGSize, scale: Double) -> CGSize {
+    func even(_ value: CGFloat) -> CGFloat { max(2, (value * scale / 2).rounded() * 2) }
+    return CGSize(width: even(size.width), height: even(size.height))
+}
+
+func degrade(_ reference: CGImage, _ degradation: ShareDegradation) -> (image: CGImage, bytes: Int) {
     let full = CGSize(width: reference.width, height: reference.height)
-    let small = CGSize(width: (full.width * scale).rounded(), height: (full.height * scale).rounded())
-    let sent = jpegRoundTrip(resample(reference, to: small, quality: .high), quality: quality)
-    return resample(sent, to: full, quality: .medium)
+    let small = resample(reference, to: sentSize(for: full, scale: degradation.scale), quality: .high)
+    let sent = H264.roundTrip(small, quality: degradation.quality, frames: degradation.frames)
+    return (resample(sent.image, to: full, quality: degradation.upscaling), sent.bytes)
 }
