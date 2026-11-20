@@ -1,0 +1,453 @@
+// sharpen-eval: offline quality check of the enhancement pipeline.
+//
+// Renders crisp reference "screens" (code and prose), degrades them the way a
+// meeting app does (downscale, chroma-subsampled lossy compression, upscale
+// back to window size), runs the enhancer and compares against the reference.
+//
+// Metrics (on luma):
+//   PSNR  - higher is better
+//   GMSD  - gradient magnitude similarity deviation, lower is better;
+//           sensitive to blurred or misplaced edges
+//   CER   - character error rate of Apple Vision OCR against the source text,
+//           a proxy for readability; lower is better
+//
+// Usage: sharpen-eval [--sweep] [--no-ocr] [--out DIR] [--set name=value ...]
+
+import AppKit
+import CoreImage
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
+
+// MARK: - Test content
+
+let codeSample = """
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class InvoiceRepository(private val db: Database, private val clock: Clock) {
+    // Returns invoices that are overdue by at least `graceDays` days.
+    fun overdue(graceDays: Int = 14): Flow<List<Invoice>> =
+        db.invoices.observeAll().map { all ->
+            val cutoff = clock.today().minusDays(graceDays.toLong())
+            all.filter { it.dueDate < cutoff && it.paidAt == null }
+               .sortedBy { it.dueDate }
+        }
+
+    suspend fun markPaid(id: InvoiceId, amount: BigDecimal) {
+        require(amount > BigDecimal.ZERO) { "amount must be positive: $amount" }
+        val invoice = db.invoices.find(id) ?: throw NotFound("invoice $id")
+        db.invoices.update(invoice.copy(paidAt = clock.now(), paid = amount))
+        log.info("marked {} as paid ({} SEK)", id, amount.setScale(2))
+    }
+}
+
+fun parseRow(line: String): Row? {
+    val parts = line.split(';').map(String::trim)
+    if (parts.size != 4) return null
+    return Row(parts[0], parts[1].toIntOrNull() ?: 0, parts[2], parts[3] == "1")
+}
+"""
+
+let proseSample = """
+Release notes 2.14.0
+The importer now accepts semicolon separated files and detects the encoding
+automatically. Rows with fewer than four columns are skipped and reported in
+the summary at the end of the run. Invoices that were already marked as paid
+keep their original payment date, even if the file contains a later one.
+Known issues: very large files (above 250 MB) may take several minutes to
+process; progress is written to the log every 10 000 rows. Timeouts can be
+configured with IMPORT_TIMEOUT_SECONDS (default 600) or --timeout on the CLI.
+Contact the platform team in #team-platform if an import fails repeatedly.
+"""
+
+struct Theme {
+    var name: String
+    var background: NSColor
+    var text: NSColor
+    var keyword: NSColor
+    var string: NSColor
+    var comment: NSColor
+    var number: NSColor
+}
+
+let darkTheme = Theme(
+    name: "dark",
+    background: NSColor(srgbRed: 0.118, green: 0.118, blue: 0.118, alpha: 1),
+    text: NSColor(srgbRed: 0.83, green: 0.83, blue: 0.83, alpha: 1),
+    keyword: NSColor(srgbRed: 0.34, green: 0.61, blue: 0.84, alpha: 1),
+    string: NSColor(srgbRed: 0.81, green: 0.57, blue: 0.47, alpha: 1),
+    comment: NSColor(srgbRed: 0.42, green: 0.60, blue: 0.33, alpha: 1),
+    number: NSColor(srgbRed: 0.71, green: 0.81, blue: 0.66, alpha: 1)
+)
+
+let lightTheme = Theme(
+    name: "light",
+    background: .white,
+    text: NSColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1),
+    keyword: NSColor(srgbRed: 0.0, green: 0.0, blue: 0.8, alpha: 1),
+    string: NSColor(srgbRed: 0.64, green: 0.08, blue: 0.08, alpha: 1),
+    comment: NSColor(srgbRed: 0.0, green: 0.5, blue: 0.0, alpha: 1),
+    number: NSColor(srgbRed: 0.6, green: 0.3, blue: 0.0, alpha: 1)
+)
+
+func highlighted(_ code: String, theme: Theme, font: NSFont) -> NSAttributedString {
+    let result = NSMutableAttributedString(string: code, attributes: [
+        .font: font, .foregroundColor: theme.text,
+    ])
+    let full = NSRange(location: 0, length: (code as NSString).length)
+    let rules: [(String, NSColor)] = [
+        (#"\b(import|class|private|val|var|fun|return|if|suspend|throw|null|require)\b"#, theme.keyword),
+        (#"\b\d+\b"#, theme.number),
+        (#""[^"\n]*""#, theme.string),
+        (#"//[^\n]*"#, theme.comment),
+    ]
+    for (pattern, color) in rules {
+        let regex = try! NSRegularExpression(pattern: pattern)
+        for match in regex.matches(in: code, range: full) {
+            result.addAttribute(.foregroundColor, value: color, range: match.range)
+        }
+    }
+    return result
+}
+
+func render(_ text: NSAttributedString, background: NSColor, size: CGSize) -> CGImage {
+    let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                            bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(background.cgColor)
+    context.fill(CGRect(origin: .zero, size: size))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    text.draw(with: CGRect(x: 40, y: 40, width: size.width - 80, height: size.height - 80),
+              options: [.usesLineFragmentOrigin])
+    NSGraphicsContext.restoreGraphicsState()
+    return context.makeImage()!
+}
+
+// MARK: - Degradation
+
+func resample(_ image: CGImage, to size: CGSize, quality: CGInterpolationQuality) -> CGImage {
+    let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+                            bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.interpolationQuality = quality
+    context.draw(image, in: CGRect(origin: .zero, size: size))
+    return context.makeImage()!
+}
+
+/// JPEG uses 4:2:0 chroma subsampling and block DCT quantization, which is a
+/// reasonable stand-in for a low-bitrate H.264 key frame.
+func jpegRoundTrip(_ image: CGImage, quality: Double) -> CGImage {
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+    CGImageDestinationFinalize(destination)
+    let source = CGImageSourceCreateWithData(data, nil)!
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)!
+}
+
+func degrade(_ reference: CGImage, scale: Double, quality: Double) -> CGImage {
+    let full = CGSize(width: reference.width, height: reference.height)
+    let small = CGSize(width: (full.width * scale).rounded(), height: (full.height * scale).rounded())
+    let sent = jpegRoundTrip(resample(reference, to: small, quality: .high), quality: quality)
+    return resample(sent, to: full, quality: .medium)
+}
+
+// MARK: - Metrics
+
+/// BT.709 Y'CbCr planes of an image, values in 0...1 (chroma centered on 0).
+struct Planes {
+    var luma: [Float]
+    var chroma: [Float] // Cb and Cr, interleaved
+}
+
+func planes(_ image: CGImage) -> Planes {
+    let width = image.width, height = image.height
+    var rgba = [UInt8](repeating: 0, count: width * height * 4)
+    let context = CGContext(data: &rgba, width: width, height: height, bitsPerComponent: 8,
+                            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    var luma = [Float](repeating: 0, count: width * height)
+    var chroma = [Float](repeating: 0, count: width * height * 2)
+    for i in 0..<(width * height) {
+        let r = Float(rgba[i * 4]) / 255, g = Float(rgba[i * 4 + 1]) / 255, b = Float(rgba[i * 4 + 2]) / 255
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        luma[i] = y
+        chroma[i * 2] = (b - y) / 1.8556
+        chroma[i * 2 + 1] = (r - y) / 1.5748
+    }
+    return Planes(luma: luma, chroma: chroma)
+}
+
+func meanSquaredError(_ a: [Float], _ b: [Float]) -> Double {
+    var sum = 0.0
+    for i in a.indices {
+        let d = Double(a[i] - b[i])
+        sum += d * d
+    }
+    return sum / Double(a.count)
+}
+
+func psnr(_ a: [Float], _ b: [Float]) -> Double {
+    let mse = meanSquaredError(a, b)
+    return mse == 0 ? 99 : 10 * log10(1 / mse)
+}
+
+func gmsd(_ a: [Float], _ b: [Float], width: Int, height: Int) -> Double {
+    func gradient(_ p: [Float], _ x: Int, _ y: Int) -> Float {
+        func v(_ dx: Int, _ dy: Int) -> Float { p[(y + dy) * width + (x + dx)] }
+        let gx = (v(1, -1) + v(1, 0) + v(1, 1) - v(-1, -1) - v(-1, 0) - v(-1, 1)) / 3
+        let gy = (v(-1, 1) + v(0, 1) + v(1, 1) - v(-1, -1) - v(0, -1) - v(1, -1)) / 3
+        return (gx * gx + gy * gy).squareRoot()
+    }
+    let c: Float = 0.0026
+    var values = [Float]()
+    values.reserveCapacity(width * height)
+    for y in 1..<(height - 1) {
+        for x in 1..<(width - 1) {
+            let g1 = gradient(a, x, y), g2 = gradient(b, x, y)
+            values.append((2 * g1 * g2 + c) / (g1 * g1 + g2 * g2 + c))
+        }
+    }
+    let mean = values.reduce(0, +) / Float(values.count)
+    let variance = values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(values.count)
+    return Double(variance.squareRoot())
+}
+
+func recognizedText(_ image: CGImage) -> String {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    try? VNImageRequestHandler(cgImage: image).perform([request])
+    let lines = (request.results ?? [])
+        .sorted { $0.boundingBox.minY > $1.boundingBox.minY }
+        .compactMap { $0.topCandidates(1).first?.string }
+    return lines.joined(separator: "\n")
+}
+
+func normalizedForOCR(_ text: String) -> [Character] {
+    Array(text.filter { !$0.isWhitespace })
+}
+
+func editDistance(_ a: [Character], _ b: [Character]) -> Int {
+    if a.isEmpty { return b.count }
+    if b.isEmpty { return a.count }
+    var previous = Array(0...b.count)
+    var current = [Int](repeating: 0, count: b.count + 1)
+    for i in 1...a.count {
+        current[0] = i
+        for j in 1...b.count {
+            current[j] = min(previous[j] + 1, current[j - 1] + 1,
+                             previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+        }
+        swap(&previous, &current)
+    }
+    return previous[b.count]
+}
+
+func characterErrorRate(_ image: CGImage, truth: String) -> Double {
+    let expected = normalizedForOCR(truth)
+    let actual = normalizedForOCR(recognizedText(image))
+    return Double(editDistance(actual, expected)) / Double(expected.count)
+}
+
+// MARK: - Cases
+
+struct TestCase {
+    var name: String
+    var reference: CGImage
+    var degraded: CGImage
+    var truth: String
+    var referencePlanes: Planes
+}
+
+func makeCases() -> [TestCase] {
+    let canvas = CGSize(width: 1800, height: 1000)
+    let code13 = NSFont.monospacedSystemFont(ofSize: 26, weight: .regular) // 13 pt at 2x
+    let code11 = NSFont(name: "Menlo", size: 22) ?? NSFont.monospacedSystemFont(ofSize: 22, weight: .regular)
+    let prose = NSFont.systemFont(ofSize: 26)
+
+    func proseText(_ theme: Theme) -> NSAttributedString {
+        NSAttributedString(string: proseSample, attributes: [.font: prose, .foregroundColor: theme.text])
+    }
+
+    let specs: [(String, NSAttributedString, Theme, String, Double, Double)] = [
+        ("dark-code-mild", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample, 0.62, 0.55),
+        ("dark-code-harsh", highlighted(codeSample, theme: darkTheme, font: code11), darkTheme, codeSample, 0.5, 0.3),
+        ("light-code-harsh", highlighted(codeSample, theme: lightTheme, font: code11), lightTheme, codeSample, 0.5, 0.3),
+        ("light-prose-harsh", proseText(lightTheme), lightTheme, proseSample, 0.45, 0.3),
+    ]
+    return specs.map { name, text, theme, truth, scale, quality in
+        let reference = render(text, background: theme.background, size: canvas)
+        return TestCase(name: name, reference: reference,
+                        degraded: degrade(reference, scale: scale, quality: quality),
+                        truth: truth, referencePlanes: planes(reference))
+    }
+}
+
+// MARK: - Evaluation
+
+let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+let ciContext = CIContext(options: Enhancer.contextOptions)
+let enhancer = Enhancer()
+
+func enhanced(_ image: CGImage, params: EnhanceParams) -> CGImage {
+    let output = enhancer.enhance(CIImage(cgImage: image), scale: 1, params: params)
+    return ciContext.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: colorSpace)!
+}
+
+struct Score {
+    var psnr = 0.0
+    var gmsd = 0.0
+    var chromaMSE = 0.0
+    var cer: Double?
+
+    var chromaPSNR: Double { chromaMSE == 0 ? 99 : 10 * log10(1 / chromaMSE) }
+
+    /// Averages per-case scores. Chroma error is averaged as MSE, since gray
+    /// content has a near-zero error that would dominate a mean of dB values.
+    static func mean(_ scores: [Score]) -> Score {
+        let n = Double(scores.count)
+        return Score(psnr: scores.map(\.psnr).reduce(0, +) / n,
+                     gmsd: scores.map(\.gmsd).reduce(0, +) / n,
+                     chromaMSE: scores.map(\.chromaMSE).reduce(0, +) / n,
+                     cer: scores.allSatisfy { $0.cer != nil } ? scores.map { $0.cer! }.reduce(0, +) / n : nil)
+    }
+}
+
+func score(_ image: CGImage, _ testCase: TestCase, ocr: Bool) -> Score {
+    let actual = planes(image)
+    let reference = testCase.referencePlanes
+    return Score(psnr: psnr(actual.luma, reference.luma),
+                 gmsd: gmsd(actual.luma, reference.luma, width: image.width, height: image.height),
+                 chromaMSE: meanSquaredError(actual.chroma, reference.chroma),
+                 cer: ocr ? characterErrorRate(image, truth: testCase.truth) : nil)
+}
+
+func describe(_ s: Score) -> String {
+    var text = String(format: "PSNR %5.2f dB  GMSD %.4f  chroma PSNR %5.2f dB", s.psnr, s.gmsd, s.chromaPSNR)
+    if let cer = s.cer { text += String(format: "  CER %5.1f%%", cer * 100) }
+    return text
+}
+
+func describe(_ p: EnhanceParams) -> String {
+    String(format: "colorFix=%.2f denoise=%.2f crispness=%.2f sharpen=%.2f radius=%.0f",
+           p.colorFix, p.denoise, p.crispness, p.sharpen, p.radius)
+}
+
+func savePNG(_ image: CGImage, to url: URL) {
+    let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, nil)
+    CGImageDestinationFinalize(destination)
+}
+
+/// Puts the same crop of reference, degraded and enhanced side by side,
+/// optionally magnified with nearest-neighbor sampling.
+func sideBySide(_ images: [CGImage], crop: CGRect, magnification: Int) -> CGImage {
+    let panelWidth = Int(crop.width) * magnification, panelHeight = Int(crop.height) * magnification
+    let gap = 8
+    let width = images.count * panelWidth + (images.count - 1) * gap
+    let context = CGContext(data: nil, width: width, height: panelHeight, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: colorSpace,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.interpolationQuality = .none
+    context.setFillColor(NSColor.magenta.cgColor)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: panelHeight))
+    for (index, image) in images.enumerated() {
+        context.draw(image.cropping(to: crop)!,
+                     in: CGRect(x: index * (panelWidth + gap), y: 0, width: panelWidth, height: panelHeight))
+    }
+    return context.makeImage()!
+}
+
+func writeComparison(_ testCase: TestCase, enhanced: CGImage, to directory: URL) {
+    let images = [testCase.reference, testCase.degraded, enhanced]
+    savePNG(sideBySide(images, crop: CGRect(x: 0, y: 0, width: 900, height: 500), magnification: 1),
+            to: directory.appendingPathComponent("\(testCase.name).png"))
+    savePNG(sideBySide(images, crop: CGRect(x: 30, y: 30, width: 260, height: 130), magnification: 3),
+            to: directory.appendingPathComponent("\(testCase.name)-zoom.png"))
+}
+
+// MARK: - Main
+
+var params = EnhanceParams.default
+var sweep = false
+var ocr = true
+var outputDirectory = URL(fileURLWithPath: "build/eval")
+
+var arguments = CommandLine.arguments.dropFirst()
+while let argument = arguments.popFirst() {
+    switch argument {
+    case "--sweep": sweep = true
+    case "--no-ocr": ocr = false
+    case "--out": outputDirectory = URL(fileURLWithPath: arguments.popFirst() ?? "build/eval")
+    case "--set":
+        let pair = (arguments.popFirst() ?? "").split(separator: "=")
+        guard pair.count == 2, let value = Double(pair[1]) else { fatalError("bad --set") }
+        switch pair[0] {
+        case "colorFix": params.colorFix = value
+        case "denoise": params.denoise = value
+        case "crispness": params.crispness = value
+        case "sharpen": params.sharpen = value
+        case "radius": params.radius = value
+        default: fatalError("unknown parameter \(pair[0])")
+        }
+    default: fatalError("unknown argument \(argument)")
+    }
+}
+
+try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+let cases = makeCases()
+
+if sweep {
+    let baseline = Score.mean(cases.map { score($0.degraded, $0, ocr: false) })
+    print("baseline (degraded): " + describe(baseline))
+
+    // Luma stages, judged by GMSD (edges). Color fix only changes chroma.
+    var lumaResults: [(EnhanceParams, Score)] = []
+    for radius in [2.0, 3, 4, 5] {
+        for denoise in [0.4, 0.6, 0.8, 1.0] {
+            for crispness in [0.0, 0.3, 0.5, 0.7, 0.9] {
+                for sharpen in [0.0, 0.15] {
+                    let p = EnhanceParams(colorFix: 0, denoise: denoise, crispness: crispness,
+                                          sharpen: sharpen, radius: radius)
+                    let scores = cases.map { score(enhanced($0.degraded, params: p), $0, ocr: false) }
+                    lumaResults.append((p, Score.mean(scores)))
+                }
+            }
+        }
+    }
+    print("luma stages, best by mean GMSD:")
+    for (p, s) in lumaResults.sorted(by: { $0.1.gmsd < $1.1.gmsd }).prefix(12) {
+        print("  " + describe(s) + "  " + describe(p))
+    }
+
+    // Color fix, judged by chroma PSNR.
+    var colorResults: [(EnhanceParams, Score)] = []
+    for radius in [1.0, 2, 3, 4] {
+        for colorFix in [0.0, 0.25, 0.5, 0.75, 1] {
+            let p = EnhanceParams(colorFix: colorFix, denoise: 0, crispness: 0, sharpen: 0, radius: radius)
+            let scores = cases.map { score(enhanced($0.degraded, params: p), $0, ocr: false) }
+            colorResults.append((p, Score.mean(scores)))
+        }
+    }
+    print("color fix, best by mean chroma PSNR:")
+    for (p, s) in colorResults.sorted(by: { $0.1.chromaPSNR > $1.1.chromaPSNR }).prefix(8) {
+        print("  " + describe(s) + "  " + describe(p))
+    }
+} else {
+    print("params: " + describe(params))
+    for testCase in cases {
+        let output = enhanced(testCase.degraded, params: params)
+        print(testCase.name)
+        print("  degraded: " + describe(score(testCase.degraded, testCase, ocr: ocr)))
+        print("  enhanced: " + describe(score(output, testCase, ocr: ocr)))
+        writeComparison(testCase, enhanced: output, to: outputDirectory)
+    }
+    print("comparison images (reference | degraded | enhanced): \(outputDirectory.path)")
+}
