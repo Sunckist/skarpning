@@ -118,12 +118,25 @@ screens usually contain things that should not be published.
 `Tools/Model` holds a small residual CNN for restoring screen share frames,
 trained in PyTorch and run with Core ML. It needs `uv`
 (`brew install uv`); `scripts/train.sh setup` creates `.venv` with Python 3.13,
-since coremltools has no wheels for newer versions.
+since coremltools has no wheels for newer versions, and downloads a few open
+source fonts common in shares (JetBrains Mono, Lato, Inter) to `build/fonts`.
 
 ```sh
+scripts/train.sh setup
+scripts/train.sh dataset --count 4000                    # -> build/dataset/train
+scripts/train.sh dataset --out build/dataset/val --seed 2 --count 200
+scripts/train.sh train --variant medium                  # -> build/models/medium-best.pt
 scripts/train.sh export                                  # all size variants -> build/models/
 scripts/eval.sh --benchmark-model build/models/medium.mlpackage
 ```
+
+The training data (`Tools/Dataset`) is synthetic: random IDE, chat, document
+and terminal screens with generated code, prose (English and Swedish), logs,
+tables and UI elements, in varied fonts, sizes and color themes. Each screen
+is rendered at the sender's resolution, scaled down to a random sent size,
+passed through H.264 at a random quality, and paired with a crisp rendering
+at the receiver's window size. `--render-only` writes just the screens, to
+check the generator.
 
 The benchmark measures the time per frame on the Neural Engine and the GPU.
 On an M4 Pro at 1760×1176, an untrained model takes:
