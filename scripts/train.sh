@@ -1,7 +1,9 @@
 #!/bin/bash
-# Runs the model tools in Tools/Model with the project's Python environment.
+# Runs the model tools with the project's Python environment.
 #
-#   scripts/train.sh setup              create .venv with the dependencies
+#   scripts/train.sh setup              create .venv and download open source fonts
+#   scripts/train.sh dataset [args...]  generate training pairs (Tools/Dataset)
+#   scripts/train.sh train [args...]    train the restoration model (Tools/Model/train.py)
 #   scripts/train.sh export [args...]   export models to Core ML
 set -euo pipefail
 
@@ -14,12 +16,38 @@ case "$command" in
         # coremltools has wheels up to Python 3.13.
         UV_PYTHON_INSTALL_DIR="$PWD/.python" uv venv --python 3.13 .venv
         uv pip install --python .venv/bin/python -r Tools/Model/requirements.txt
+        # Fonts common in screen shares that macOS does not ship (all SIL OFL).
+        mkdir -p build/fonts
+        curl -fsSL -o build/fonts/jetbrains-mono.zip \
+            https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
+        unzip -o -q -j -d build/fonts build/fonts/jetbrains-mono.zip \
+            fonts/ttf/JetBrainsMono-Regular.ttf fonts/ttf/JetBrainsMono-Bold.ttf
+        rm build/fonts/jetbrains-mono.zip
+        for font in lato/Lato-Regular.ttf lato/Lato-Bold.ttf; do
+            curl -fsSL -o "build/fonts/$(basename "$font")" "https://github.com/google/fonts/raw/main/ofl/$font"
+        done
+        curl -fsSL -o build/fonts/Inter.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf"
+        ;;
+    dataset)
+        mkdir -p build/dataset build/module-cache
+        swiftc -O \
+            -swift-version 5 \
+            -target "$(uname -m)-apple-macos14.0" \
+            -module-name SharpenDataset \
+            -module-cache-path build/module-cache \
+            Tools/Shared/*.swift Tools/Dataset/*.swift \
+            -o build/dataset/sharpen-dataset
+        exec build/dataset/sharpen-dataset "$@"
+        ;;
+    train)
+        exec .venv/bin/python -u Tools/Model/train.py "$@"
         ;;
     export)
         exec .venv/bin/python Tools/Model/export.py "$@"
         ;;
     *)
-        sed -n '2,6p' "$0"
+        sed -n '2,8p' "$0"
         exit 2
         ;;
 esac
