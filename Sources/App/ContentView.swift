@@ -94,7 +94,8 @@ struct ContentView: View {
             }
             .help("Tune the enhancement")
             .popover(isPresented: $model.showsTuning, arrowEdge: .top) {
-                TuningView(params: $model.params, reset: model.resetParams)
+                TuningView(params: $model.params, measuredEdgeWidth: model.measuredEdgeWidth,
+                           reset: model.resetParams)
             }
         }
         .padding(.horizontal, 12)
@@ -123,6 +124,7 @@ struct ContentView: View {
 
 private struct TuningView: View {
     @Binding var params: EnhanceParams
+    let measuredEdgeWidth: Double?
     let reset: () -> Void
 
     var body: some View {
@@ -145,6 +147,26 @@ private struct TuningView: View {
             }
             .help("Window size for clean up and color edges, in captured pixels. Larger for more heavily downscaled shares.")
 
+            LabeledContent("Edge width") {
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack {
+                        Slider(value: $params.edgeWidth, in: EnhanceParams.edgeWidthRange)
+                            .disabled(params.autoEdgeWidth)
+                        Text(String(format: "%.1f px", effectiveEdgeWidth))
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                    Toggle("Automatic", isOn: $params.autoEdgeWidth)
+                        .toggleStyle(.checkbox)
+                    if params.autoEdgeWidth {
+                        Text(measuredEdgeWidth.map { String(format: "Measured %.1f px", $0) } ?? "Not measured yet")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .help("How far the crisp edges stage looks for both sides of an edge. Too small leaves edges soft, too large closes the gaps in small text. Automatic measures the blur in the shared image.")
+
             HStack {
                 Spacer()
                 Button("Reset to Defaults", action: reset)
@@ -152,6 +174,10 @@ private struct TuningView: View {
         }
         .formStyle(.grouped)
         .frame(width: 360)
+    }
+
+    private var effectiveEdgeWidth: Double {
+        params.resolved(estimatedEdgeWidth: measuredEdgeWidth).edgeWidth
     }
 
     private func slider(_ title: String, value: Binding<Double>, help: String) -> some View {

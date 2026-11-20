@@ -43,6 +43,15 @@ undoes as much of that as possible without inventing detail:
 3. **Crisp edges:** transitions are steepened within the local luma min/max,
    plus optional unsharp masking clamped to the same range (no halos).
 
+How far the crisp stage looks for both sides of an edge (the edge width)
+matters: too small leaves edges soft, too large fills in the gaps in small
+text. By default it is set automatically: `EdgeWidthEstimator` measures how
+wide the blurred edges in the captured frames are (contrast divided by the
+steepest gradient, averaged over high-contrast edges), about once a second,
+and the crisp stage uses 0.6 times that. The factor is deliberately
+conservative because a frame often mixes larger code with smaller terminal
+text.
+
 The kernels are Metal source compiled at runtime by Core Image, so no `metal`
 compiler (full Xcode) is needed to build.
 
@@ -52,7 +61,11 @@ compiler (full Xcode) is needed to build.
 scripts/eval.sh                   # score the defaults, write comparison images
 scripts/eval.sh --sweep           # grid search over the parameters
 scripts/eval.sh --set denoise=0.8 --set radius=4
+scripts/eval.sh --calibrate       # measured edge width vs. fixed edge widths
 ```
+
+`--set edgeWidth=3` uses a fixed edge width, `--set edgeWidth=auto` (the
+default) the measured one.
 
 The evaluation tool (`Tools/Eval`) renders crisp reference screens (syntax
 highlighted code in dark and light themes, and prose), degrades them like a
