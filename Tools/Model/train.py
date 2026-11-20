@@ -36,7 +36,12 @@ def load_rgb(path: pathlib.Path) -> torch.Tensor:
 
 
 def upscale(sent: torch.Tensor, size: tuple[int, int], mode: str) -> torch.Tensor:
-    return F.interpolate(sent[None], size=size, mode=mode, align_corners=False)[0].clamp(0, 1)
+    """Scales the sent frame to the window size, as the receiving app does.
+
+    Usually up; when the share was sent larger than the window shows it,
+    down, with antialiasing like a receiver's scaler.
+    """
+    return F.interpolate(sent[None], size=size, mode=mode, align_corners=False, antialias=True)[0].clamp(0, 1)
 
 
 class ScreenPairs(Dataset):

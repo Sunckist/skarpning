@@ -218,12 +218,27 @@ func makeCases() -> [TestCase] {
         ("dark-code-zoom", highlighted(codeSample, theme: darkTheme, font: code13), darkTheme, codeSample,
          ShareDegradation(scale: 0.38, quality: 0.4)),
     ]
-    return specs.map { name, text, theme, truth, degradation in
+    var cases = specs.map { name, text, theme, truth, degradation in
         let reference = render(text, background: theme.background, size: canvas)
         return TestCase(name: name, reference: reference,
                         degraded: degrade(reference, degradation).image,
                         truth: truth, referencePlanes: planes(reference))
     }
+
+    // Small code in a share sent larger than the window shows it, e.g. a
+    // big screen in a small meeting window: rendered at the sent size and
+    // scaled down by the receiver. Wide letters like m and w are only a few
+    // pixels wide, which is where a model may start to invent shapes.
+    let sentScale = 1.6
+    let sent = CGSize(width: canvas.width * sentScale, height: canvas.height * sentScale)
+    let small = NSFont(name: "Menlo", size: 11 * sentScale) ?? NSFont.monospacedSystemFont(ofSize: 11 * sentScale, weight: .regular)
+    let large = render(highlighted(codeSample, theme: darkTheme, font: small), background: darkTheme.background, size: sent)
+    let reference = resample(large, to: canvas, quality: .high)
+    let video = H264.roundTrip(large, quality: 0.4)
+    cases.append(TestCase(name: "dark-code-small-downscaled", reference: reference,
+                          degraded: resample(video.image, to: canvas, quality: .high),
+                          truth: codeSample, referencePlanes: planes(reference)))
+    return cases
 }
 
 // MARK: - Evaluation
