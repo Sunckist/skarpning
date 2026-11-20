@@ -23,8 +23,10 @@ open build/Sharpen.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
-The build bundles `build/models/Restoration.mlpackage` if it exists; the app
-compiles it at launch.
+The build bundles `build/models/Restoration.mlpackage` if it exists, but the
+app prefers the file in `build/models` itself and reloads it when it
+changes, so a newly exported model is picked up without a rebuild or
+restart.
 
 The app's window is just a toolbar. Click **Choose Window…** and pick the
 window that shows the screen share. The sharpened image is then shown in a

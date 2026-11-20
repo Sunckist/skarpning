@@ -34,6 +34,9 @@ swiftc "${OPT_FLAGS[@]}" \
   -o "$APP/Contents/MacOS/Sharpen"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Development builds load the model from build/models directly and reload
+# it when it changes, so a newly trained model needs no rebuild.
+plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
 
 # The restoration model, if one has been trained and exported
 # (scripts/train.sh export --name Restoration ...). Compiled at launch.
