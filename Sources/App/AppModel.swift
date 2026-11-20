@@ -199,9 +199,11 @@ final class AppModel: ObservableObject {
                 do {
                     let restored = try restorer.restore(frame, context: self.restoreContext)
                     self.renderer?.submitRestored(restored)
+                    let timings = restorer.lastTimings
                     DebugLog.log(every: 1, key: "model",
-                                 String(format: "model: restored %@ in %.0f ms", "\(frame.extent.size)",
-                                        Date().timeIntervalSince(started) * 1000))
+                                 String(format: "model: restored %@ in %.0f ms (%d/%d tiles changed, prediction %.0f ms)",
+                                        "\(frame.extent.size)", Date().timeIntervalSince(started) * 1000,
+                                        timings.changedTiles, timings.tiles, timings.prediction))
                 } catch {
                     DebugLog.log("model: restoration failed: \(error)")
                 }
