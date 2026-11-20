@@ -433,6 +433,30 @@ if benchmarkRestore {
                          t.changedTiles, t.tiles, t.input, t.prediction, t.output, total))
         }
         print(String(format: "  median total with all tiles changed %.1f ms", totals.sorted()[totals.count / 2]))
+
+        // A live window: the same frame with a small part changing, as with
+        // a blinking cursor. Every result must look like the first.
+        restorer.reset()
+        func meanBrightness(_ image: CIImage) -> Double {
+            let average = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
+            var pixel = [UInt8](repeating: 0, count: 4)
+            ciContext.render(average, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                             format: .RGBA8, colorSpace: colorSpace)
+            return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 3
+        }
+        var results: [CIImage] = []
+        for iteration in 0..<12 {
+            let blink = CIImage(color: iteration % 2 == 0 ? .white : .black)
+                .cropped(to: CGRect(x: 100 + iteration * 40, y: 100, width: 4, height: 30))
+            let frame = blink.composited(over: input)
+            let output = try restorer.restore(frame, context: ciContext)
+            results.append(output)
+            print(String(format: "  live frame %2d: %d/%d tiles changed, mean brightness %.1f (input %.1f)", iteration,
+                         restorer.lastTimings.changedTiles, restorer.lastTimings.tiles, meanBrightness(output),
+                         meanBrightness(frame)))
+        }
+        // Results kept for later drawing must not change afterwards.
+        print(String(format: "  first result rendered again at the end: mean brightness %.1f", meanBrightness(results[0])))
     }
     exit(0)
 }
