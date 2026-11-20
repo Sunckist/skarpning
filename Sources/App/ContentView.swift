@@ -28,7 +28,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .help("Jämför visar originalet till vänster och den skärpta bilden till höger om en delningslinje. Dra i handtaget för att flytta den.")
+            .help("Jämför visar originalet till vänster och den skärpta bilden till höger om en delningslinje. Dra i linjen för att flytta den.")
             .disabled(!model.isCapturing)
         }
         .padding(.horizontal, 12)

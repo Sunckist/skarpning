@@ -1,22 +1,24 @@
 import AppKit
 import Darwin
 
-/// The compare divider line with a draggable handle in the middle.
+/// The compare divider: a line that can be dragged sideways.
 ///
 /// The overlay lets all clicks through to the captured window, so the
-/// divider is a separate, mostly transparent window on top of it that takes
-/// the mouse. It draws the line itself, so line and handle move together
-/// without waiting for the overlay to render.
+/// divider is a separate, narrow window on top of it that takes the mouse.
+/// It draws the line itself, so the line follows the mouse without waiting
+/// for the overlay to render.
 final class DividerHandle {
-    static let width: CGFloat = 22
-    static let gripHeight: CGFloat = 64
+    /// Width of the area that can be grabbed, in points.
+    static let width: CGFloat = 14
+    /// Width of the visible line, in points.
+    static let lineWidth: CGFloat = 4
 
     /// Called with the new divider position, as a fraction of the overlay
-    /// width, while the handle is dragged.
+    /// width, while the line is dragged.
     var onDrag: ((CGFloat) -> Void)?
 
     private let panel: NSPanel
-    private let view = HandleView(frame: CGRect(x: 0, y: 0, width: DividerHandle.width, height: DividerHandle.gripHeight))
+    private let view = HandleView(frame: CGRect(x: 0, y: 0, width: DividerHandle.width, height: 100))
 
     init() {
         Self.allowCursorChangesInBackground()
@@ -59,10 +61,10 @@ final class DividerHandle {
     }
 
     /// Lets this app set the mouse cursor while another app is active, so
-    /// the cursor changes over the handle during a meeting. macOS has no
+    /// the cursor changes over the line during a meeting. macOS has no
     /// public API for this; the window server's undocumented
     /// "SetsCursorInBackground" connection property is looked up at run
-    /// time, and without it the handle only highlights.
+    /// time, and without it the line only highlights.
     private static let allowCursorChangesInBackground: () -> Void = {
         var done = false
         return {
@@ -103,29 +105,14 @@ private final class HandleView: NSView {
     var onDrag: ((CGFloat) -> Void)?
     private var isDragging = false
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// Dragging moves the divider, not the window.
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    private var grip: CGRect {
-        CGRect(x: 0, y: (bounds.midY - DividerHandle.gripHeight / 2).rounded(),
-               width: bounds.width, height: DividerHandle.gripHeight)
-    }
-
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
 
-    /// Where the mouse grabs the divider: the grip and the line.
-    private var grabArea: [CGRect] {
-        [grip, CGRect(x: bounds.midX - 3, y: 0, width: 6, height: bounds.height)]
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func isInGrabArea(_ event: NSEvent) -> Bool {
-        let point = convert(event.locationInWindow, from: nil)
-        return grabArea.contains { $0.contains(point) }
-    }
+    /// Dragging moves the divider, not the window.
+    override var mouseDownCanMoveWindow: Bool { false }
 
     // Cursor rects only apply while Sharpen is the active app, which it
     // usually is not while the meeting has focus. A tracking area that is
@@ -143,24 +130,21 @@ private final class HandleView: NSView {
         window?.acceptsMouseMovedEvents = true
     }
 
-    override func mouseEntered(with event: NSEvent) { updateHover(event) }
-    override func mouseMoved(with event: NSEvent) { updateHover(event) }
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseMoved(with event: NSEvent) { setHovered(true) }
 
     override func mouseExited(with event: NSEvent) {
-        if !isDragging {
-            isHovered = false
-            NSCursor.arrow.set()
-        }
+        if !isDragging { setHovered(false) }
     }
 
-    private func updateHover(_ event: NSEvent) {
+    private func setHovered(_ hovered: Bool) {
         guard !isDragging else { return }
-        isHovered = isInGrabArea(event)
-        (isHovered ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+        isHovered = hovered
+        (hovered ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
     }
 
     override func resetCursorRects() {
-        grabArea.forEach { addCursorRect($0, cursor: .resizeLeftRight) }
+        addCursorRect(bounds, cursor: .resizeLeftRight)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -176,36 +160,24 @@ private final class HandleView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         isDragging = false
-        updateHover(event)
+        setHovered(bounds.contains(convert(event.locationInWindow, from: nil)))
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let yellow = NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)
-        // The divider line, full height.
-        yellow.withAlphaComponent(0.9).setFill()
-        CGRect(x: bounds.midX - 1, y: 0, width: 2, height: bounds.height).fill()
+        // Clicks on fully transparent pixels go through the window, so the
+        // whole width gets an almost invisible fill to be easy to grab.
+        NSColor.black.withAlphaComponent(0.01).setFill()
+        bounds.fill()
 
-        // A pill with three grip lines in the middle.
-        let grip = self.grip
-        let body = NSBezierPath(roundedRect: grip.insetBy(dx: 1, dy: 1), xRadius: grip.width / 2 - 1,
-                                yRadius: grip.width / 2 - 1)
-        // Brighter while hovered or dragged, as a hint that it can be grabbed.
+        // The line, brighter while hovered or dragged as a hint that it can
+        // be grabbed, with a thin dark edge to stand out on light content.
+        let width = DividerHandle.lineWidth
+        let line = CGRect(x: bounds.midX - width / 2, y: 0, width: width, height: bounds.height)
+        NSColor.black.withAlphaComponent(0.3).setFill()
+        line.insetBy(dx: -1, dy: 0).fill()
         (isDragging || isHovered ? NSColor(srgbRed: 1, green: 0.9, blue: 0.35, alpha: 1)
-                                 : yellow.withAlphaComponent(0.92)).setFill()
-        body.fill()
-        NSColor.black.withAlphaComponent(0.25).setStroke()
-        body.lineWidth = 1
-        body.stroke()
-
-        NSColor.black.withAlphaComponent(0.55).setStroke()
-        for offset in [-4.0, 0, 4] {
-            let line = NSBezierPath()
-            let x = bounds.midX + offset
-            line.move(to: CGPoint(x: x, y: grip.midY - 10))
-            line.line(to: CGPoint(x: x, y: grip.midY + 10))
-            line.lineWidth = 1.5
-            line.stroke()
-        }
+                                 : NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 0.95)).setFill()
+        line.fill()
     }
 }

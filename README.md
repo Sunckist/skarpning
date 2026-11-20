@@ -41,7 +41,7 @@ which a window capture gets as black. This needs the screen recording
 permission.
 
 **Jämför** shows the original on the left and the sharpened image on the
-right of a divider, which has a handle on the overlay to drag it;
+right of a divider, which can be dragged on the overlay;
 **Original** shows the unprocessed capture.
 
 macOS ties the screen recording permission to the app's signature. Run
