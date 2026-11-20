@@ -130,6 +130,11 @@ final class WindowCapture: NSObject {
         return config
     }
 
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let colorLock = ColorLock()
+    /// For debug logging of changes in the frames' color space attachment.
+    private var lastColorSpaceAttachment: String?
+
     /// The display filter of the current area capture.
     private var lastAreaFilter: SCContentFilter?
 
@@ -292,8 +297,20 @@ extension WindowCapture: SCStreamOutput {
         // transparent alpha channel even where they look opaque. Core Image
         // would treat the colors as premultiplied by that alpha and turn
         // them black, so the frame is made opaque.
-        var image = CIImage(cvPixelBuffer: pixelBuffer)
+
+        // Always read the frame as sRGB, the color space the stream is
+        // configured for, whatever the buffer's attachments say.
+        if DebugLog.isEnabled {
+            let attached = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferCGColorSpaceKey, nil)
+                .map { "\(($0 as! CGColorSpace).name.map { $0 as String } ?? "unnamed")" } ?? "none"
+            if attached != lastColorSpaceAttachment {
+                DebugLog.log("capture: color space attachment \(attached) (was \(lastColorSpaceAttachment ?? "-"))")
+                lastColorSpaceAttachment = attached
+            }
+        }
+        var image = CIImage(cvPixelBuffer: pixelBuffer, options: [.colorSpace: Self.sRGB])
         image = image.settingAlphaOne(in: image.extent)
+        image = colorLock.stabilized(image, buffer: pixelBuffer)
 
         // The window content may not fill the whole buffer (e.g. right after
         // the window was resized). Crop to the content and ask for a new size.
@@ -375,5 +392,87 @@ extension WindowCapture: SCContentSharingPickerObserver {
 
     func contentSharingPickerStartDidFailWithError(_ error: Error) {
         onStateChange?(.failed(error.localizedDescription))
+    }
+}
+
+
+/// Cancels slight shifts of the whole image's color between frames.
+///
+/// The capture of some content flips between two renderings with slightly
+/// different colors every few seconds, e.g. Slack's video of a shared
+/// screen (about half a level on average), which showed as the whole
+/// overlay flickering while the window on screen did not. When most of a
+/// frame is unchanged apart from a common small offset, the offset is
+/// taken off again, so the colors stay those of the first frame. Real
+/// changes move too many samples too far and are not touched.
+final class ColorLock {
+    /// Grid of samples compared between frames.
+    private static let grid = 64
+    /// Samples differing by at most this many levels may be a shift.
+    private static let maximumShift = 6.0
+    /// Fraction of samples that must move together for a shift.
+    private static let requiredFraction = 0.8
+
+    /// Offset (levels, per channel) added to the current frame.
+    private var offset = [0.0, 0.0, 0.0]
+    /// Samples of the last frame whose content changed, as shown (with the
+    /// offset applied then). Frames are matched to it, not to the previous
+    /// frame, so that the correction cannot swing back and forth.
+    private var reference: [[Double]] = []
+
+    func stabilized(_ image: CIImage, buffer: CVPixelBuffer) -> CIImage {
+        let raw = Self.samples(buffer)
+        guard reference.count == raw.count, !raw.isEmpty else {
+            offset = [0, 0, 0]
+            reference = raw
+            return image
+        }
+
+        // Per channel: the offset that matches the samples that barely moved
+        // to the reference.
+        var matching = [0.0, 0.0, 0.0]
+        for channel in 0..<3 {
+            let differences = zip(reference, raw).map { $0[channel] - $1[channel] }
+            let small = differences.filter { abs($0) <= Self.maximumShift }.sorted()
+            guard Double(small.count) >= Self.requiredFraction * Double(differences.count) else {
+                // The content changed: it becomes the new reference, shown
+                // with the current offset.
+                reference = raw.map { sample in (0..<3).map { sample[$0] + offset[$0] } }
+                return corrected(image)
+            }
+            matching[channel] = small[small.count / 2]
+        }
+        if matching != offset {
+            DebugLog.log(every: 1, key: "colorlock", String(format: "capture: color offset %.0f %.0f %.0f",
+                                                            matching[0], matching[1], matching[2]))
+        }
+        offset = matching
+        return corrected(image)
+    }
+
+    private func corrected(_ image: CIImage) -> CIImage {
+        guard offset.contains(where: { $0 != 0 }) else { return image }
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputBiasVector": CIVector(x: offset[0] / 255, y: offset[1] / 255, z: offset[2] / 255, w: 0),
+        ]).cropped(to: image.extent)
+    }
+
+    /// RGB samples (0...255) of a grid over a BGRA buffer.
+    private static func samples(_ buffer: CVPixelBuffer) -> [[Double]] {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return [] }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        var result: [[Double]] = []
+        result.reserveCapacity(grid * grid)
+        for gy in 0..<grid {
+            for gx in 0..<grid {
+                let offset = (height * (2 * gy + 1) / (2 * grid)) * bytesPerRow + (width * (2 * gx + 1) / (2 * grid)) * 4
+                result.append([Double(pixels[offset + 2]), Double(pixels[offset + 1]), Double(pixels[offset])])
+            }
+        }
+        return result
     }
 }
