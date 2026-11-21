@@ -6,7 +6,7 @@ easier to read on the receiving end, with a focus on code and text.
 Skärpning! (the project is called sharpen) captures the meeting window with
 ScreenCaptureKit, restores each new frame with a small neural network on the
 Neural Engine and shows the result in a click-through overlay exactly on top
-of the meeting window, like a filter. The user interface is in Swedish.
+of the meeting window, like a filter.
 
 ## Requirements
 
@@ -44,8 +44,8 @@ separate layer on top of their window, e.g. Slack huddles, which a window
 capture gets as black. This needs the screen recording permission.
 
 Started with `--developer` (`open build/Skärpning.app --args --developer`)
-the panel offers **Original**, **Jämför** and **Skärpning!** instead:
-**Jämför** shows the original on the left and the sharpened image on the
+the panel offers **Original**, **Compare** and **Skärpning!** instead:
+**Compare** shows the original on the left and the sharpened image on the
 right of a divider, which can be dragged on the overlay.
 
 macOS ties the screen recording permission to the app's signature. Run

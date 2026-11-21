@@ -65,7 +65,7 @@ final class WindowCapture: NSObject {
                 guard let content, let frame = Self.frame(of: windowID),
                       let display = Self.display(containing: frame, in: content.displays)
                 else {
-                    let reason = error?.localizedDescription ?? "Fönstret eller skärmen hittades inte"
+                    let reason = error?.localizedDescription ?? "The window or its display was not found"
                     DebugLog.log("capture: cannot capture window \(windowID): \(reason)")
                     self.onStateChange?(.failed(reason))
                     return

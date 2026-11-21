@@ -24,7 +24,7 @@ final class AppModel: ObservableObject {
     /// A problem to show in the control panel, if any.
     var warning: String? {
         if case .unavailable(let reason) = modelStatus { return reason }
-        if renderer == nil { return "Metal finns inte på den här datorn" }
+        if renderer == nil { return "Metal is not available on this Mac" }
         return nil
     }
 
@@ -109,7 +109,7 @@ final class AppModel: ObservableObject {
                 case .failed(let reason):
                     self.overlay?.hide()
                     let alert = NSAlert()
-                    alert.messageText = "Skärpning! kunde inte fånga fönstret"
+                    alert.messageText = "Skärpning! could not capture the window"
                     alert.informativeText = reason
                     alert.runModal()
                     NSApp.terminate(nil)
@@ -208,7 +208,7 @@ final class AppModel: ObservableObject {
     private func loadModel() {
         refreshAvailableModels()
         guard let url = modelURL else {
-            modelStatus = .unavailable("Ingen AI-modell i appen, se README")
+            modelStatus = .unavailable("No AI model in the app, see the README")
             return
         }
         loadedModelDate = Self.modificationDate(of: url)

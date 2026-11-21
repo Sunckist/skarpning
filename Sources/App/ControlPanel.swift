@@ -69,7 +69,7 @@ struct ControlPanelView: View {
             }
 
             if AppModel.isDeveloperMode {
-                Picker("Visning", selection: $model.mode) {
+                Picker("View", selection: $model.mode) {
                     ForEach(ViewMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -78,10 +78,10 @@ struct ControlPanelView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .fixedSize()
-                .help("Jämför visar originalet till vänster och den skärpta bilden till höger om en linje som kan dras.")
+                .help("Compare shows the original on the left and the sharpened image on the right of a divider you can drag.")
 
                 if model.availableModels.count > 1 {
-                    Picker("Modell", selection: $model.selectedModel) {
+                    Picker("Model", selection: $model.selectedModel) {
                         ForEach(model.availableModels, id: \.self) { name in
                             Text(name).tag(name)
                         }
@@ -89,13 +89,13 @@ struct ControlPanelView: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .fixedSize()
-                    .help("Vilken modell i build/models som används")
+                    .help("Which model in build/models to use")
                 }
             } else {
                 Toggle("", isOn: $model.isSharpening)
                     .toggleStyle(AccentSwitchStyle())
                     .labelsHidden()
-                    .help("Slå av för att se originalet")
+                    .help("Turn off to see the original")
             }
 
             if let warning = model.warning {
@@ -112,7 +112,7 @@ struct ControlPanelView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Stäng Skärpning!")
+            .help("Quit Skärpning!")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
