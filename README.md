@@ -149,9 +149,14 @@ PyTorch weights (`.pt`) to fine-tune or grow further (`--init`,
 
 | model | parameters | training | PSNR | full 3510×2140 frame |
 |-------|-----------:|----------|-----:|---------------------:|
-| `large-real` (default) | 383,180 | grown from medium, 30,000 steps on synthetic + real pairs | 31.4 dB | 119 ms |
+| `large-real` (default) | 383,180 | grown from medium, 30,000 steps on synthetic + real pairs; 8-bit | 31.3 dB | 74 ms |
 | `medium-real` | 176,700 | `medium-synthetic` + 30,000 steps on synthetic + real pairs | 30.5 dB | 62 ms |
 | `medium-synthetic` | 176,700 | 60,000 steps on synthetic screens | 27.7 dB | 62 ms |
+
+`large-real` is exported with 8-bit weights and activations
+(`scripts/train.sh export --quantize w8a8`, calibrated on real pairs), which
+the Neural Engine computes 1.6 times faster than 16-bit floats for 0.06 dB
+less. Weights only in 8 bits (`--quantize w8`) are smaller but not faster.
 
 The real pairs are screenshots of internal screens, but the models cannot
 give them back: they are a thousandth of the size of those images and
