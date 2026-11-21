@@ -24,8 +24,7 @@ open build/Skärpning.app
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
 The build bundles `build/models/Restoration.mlpackage` if it exists, else
-`Resources/Restoration.mlpackage`, a model trained on synthetic screens
-only that is part of the repository. A development build prefers the file
+the default model from `Models/` (see [Models](#models)). A development build prefers the file
 in `build/models` itself and reloads it when it changes, so a newly
 exported model is picked up without a rebuild or restart.
 
@@ -140,6 +139,24 @@ The model comes in four sizes. On an M4 Pro, one 1760×1176 frame takes:
 | small   |     62,444 |        7.9 ms | 11 ms |
 | medium  |    176,700 |         14 ms | 35 ms |
 | large   |    383,180 |         26 ms | 57 ms |
+
+## Models
+
+`Models/` holds the trained models, as Core ML packages for the app and as
+PyTorch weights (`.pt`) to fine-tune or grow further (`--init`,
+`scripts/train.sh grow`). On 28 held-out pairs from real Slack shares
+(PSNR 26.8 dB as received):
+
+| model | parameters | training | PSNR | full 3510×2140 frame |
+|-------|-----------:|----------|-----:|---------------------:|
+| `large-real` (default) | 383,180 | grown from medium, 30,000 steps on synthetic + real pairs | 31.4 dB | 119 ms |
+| `medium-real` | 176,700 | `medium-synthetic` + 30,000 steps on synthetic + real pairs | 30.5 dB | 62 ms |
+| `medium-synthetic` | 176,700 | 60,000 steps on synthetic screens | 27.7 dB | 62 ms |
+
+The real pairs are screenshots of internal screens, but the models cannot
+give them back: they are a thousandth of the size of those images and
+only see about 40×40 pixels at a time, so they learn what blurred edges
+and glyph parts should look like, not words or images.
 
 ## Evaluation
 

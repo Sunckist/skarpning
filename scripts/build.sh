@@ -45,13 +45,14 @@ build/make-icon "$APP/Contents/Resources/AppIcon.icns"
 plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
 
 # The restoration model: one trained and exported locally
-# (scripts/train.sh export --name Restoration ...) if there is one, else the
-# committed one in Resources, trained on synthetic screens only.
+# (scripts/train.sh export --name Restoration ...) if there is one, else
+# the default of the models in the repository (Models/).
+DEFAULT_MODEL="large-real"
 rm -rf "$APP/Contents/Resources/Restoration.mlpackage"
 if [[ -d build/models/Restoration.mlpackage ]]; then
   cp -R build/models/Restoration.mlpackage "$APP/Contents/Resources/"
 else
-  cp -R Resources/Restoration.mlpackage "$APP/Contents/Resources/"
+  cp -R "Models/$DEFAULT_MODEL.mlpackage" "$APP/Contents/Resources/Restoration.mlpackage"
 fi
 
 # macOS ties the screen recording permission to the code signature. With
