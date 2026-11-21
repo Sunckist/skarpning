@@ -23,6 +23,12 @@ open build/Skärpning.app
 ```
 
 `scripts/build.sh debug` builds without optimizations and with debug info.
+`scripts/package.sh` builds the distribution version (with the default
+model from `Models/` and no development paths) and packages it as
+`build/Skärpning.dmg`, with "Skärpning!.app" and a link to Applications.
+Without an Apple Developer ID, Gatekeeper blocks the first start on other
+Macs: open the app with right click > Open, or allow it under System
+Settings > Privacy & Security.
 The build bundles `build/models/Restoration.mlpackage` if it exists, else
 the default model from `Models/` (see [Models](#models)). A development build prefers the file
 in `build/models` itself and reloads it when it changes, so a newly
