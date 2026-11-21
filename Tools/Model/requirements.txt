@@ -3,3 +3,4 @@ coremltools
 numpy
 pillow
 opencv-python-headless
+dmgbuild
