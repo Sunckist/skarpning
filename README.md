@@ -204,5 +204,5 @@ crops (`--crop x,y,width,height` in image pixels, top left origin; repeatable)
 plus the full restored image. Without a reference there are no quality
 metrics; the tool prints how much text Apple Vision finds and how confident it
 is, which is only a rough proxy. `--scale` simulates viewing the share larger
-or smaller. `testdata/` is ignored by git, since screenshots of colleagues'
-screens usually contain things that should not be published.
+or smaller. `testdata/` is ignored by git, since screenshots of real screen shares
+may contain things that should not be published.
