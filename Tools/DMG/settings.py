@@ -6,9 +6,12 @@
 #   background  the window's background image (Tools/DMG/main.swift)
 
 import os.path
+import unicodedata
 
 app = defines["app"]
-app_name = os.path.basename(app)
+# HFS+ stores names decomposed (NFD), so the "ä" in the layout must be too,
+# or Finder does not match the name and puts the icon in a default place.
+app_name = unicodedata.normalize("NFD", os.path.basename(app))
 
 format = "UDZO"
 compression_level = 9
@@ -20,7 +23,9 @@ symlinks = {"Applications": "/Applications"}
 icon = os.path.join(app, "Contents", "Resources", "AppIcon.icns")
 
 background = defines["background"]
-window_rect = ((200, 120), (600, 380))
+# Room for the 600 x 380 background below the title bar, and for the path
+# bar that Finder shows if the user has it on (an image cannot turn it off).
+window_rect = ((200, 120), (600, 430))
 default_view = "icon-view"
 show_toolbar = False
 show_status_bar = False
