@@ -2,7 +2,11 @@
 # Builds build/Skärpning.app with swiftc directly (no Xcode project needed;
 # the Command Line Tools are enough).
 #
-# Usage: scripts/build.sh [debug|release]   (default: release)
+# Usage: scripts/build.sh [debug|release|dist]   (default: release)
+#
+# dist builds build/dist/Skärpning.app for distribution (see
+# scripts/package.sh): optimized, with the default model from Models/ and
+# without the path to the development models in build/models.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -11,10 +15,11 @@ CONFIG="${1:-release}"
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macos14.0"
 APP="build/Skärpning.app"
+[[ "$CONFIG" == dist ]] && APP="build/dist/Skärpning.app"
 MODULE_CACHE="build/module-cache"
 
 case "$CONFIG" in
-  release) OPT_FLAGS=(-O -whole-module-optimization) ;;
+  release|dist) OPT_FLAGS=(-O -whole-module-optimization) ;;
   debug)   OPT_FLAGS=(-Onone -g) ;;
   *) echo "unknown config: $CONFIG" >&2; exit 2 ;;
 esac
@@ -42,14 +47,16 @@ swiftc -O -swift-version 5 -target "$TARGET" -module-name MakeIcon -module-cache
 build/make-icon "$APP/Contents/Resources/AppIcon.icns"
 # Development builds load the model from build/models directly and reload
 # it when it changes, so a newly trained model needs no rebuild.
-plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
+if [[ "$CONFIG" != dist ]]; then
+  plutil -insert SharpenModelPath -string "$PWD/build/models/Restoration.mlpackage" "$APP/Contents/Info.plist"
+fi
 
 # The restoration model: one trained and exported locally
 # (scripts/train.sh export --name Restoration ...) if there is one, else
 # the default of the models in the repository (Models/).
 DEFAULT_MODEL="large-real"
 rm -rf "$APP/Contents/Resources/Restoration.mlpackage"
-if [[ -d build/models/Restoration.mlpackage ]]; then
+if [[ "$CONFIG" != dist && -d build/models/Restoration.mlpackage ]]; then
   cp -R build/models/Restoration.mlpackage "$APP/Contents/Resources/"
 else
   cp -R "Models/$DEFAULT_MODEL.mlpackage" "$APP/Contents/Resources/Restoration.mlpackage"
