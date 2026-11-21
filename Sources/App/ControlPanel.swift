@@ -81,6 +81,9 @@ struct ControlPanelView: View {
                 .help("Compare shows the original on the left and the sharpened image on the right of a divider you can drag.")
 
                 if model.availableModels.count > 1 {
+                    Text("Model:")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                     Picker("Model", selection: $model.selectedModel) {
                         ForEach(model.availableModels, id: \.self) { name in
                             Text(name).tag(name)
