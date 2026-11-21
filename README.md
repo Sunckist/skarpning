@@ -8,12 +8,31 @@ ScreenCaptureKit, restores each new frame with a small neural network on the
 Neural Engine and shows the result in a click-through overlay exactly on top
 of the meeting window, like a filter.
 
-## Requirements
+## Installation
+
+Requires a Mac with Apple silicon (M1 or later) and macOS 14 or later.
+
+1. Download `Skärpning.dmg` from the
+   [releases](https://github.com/Sunckist/sharpen/releases), open it and
+   drag Skärpning! to Applications.
+2. Start Skärpning! from Applications. The app is not signed with an Apple
+   Developer ID, so macOS blocks the first start: click Done, open
+   System Settings > Privacy & Security, click Open Anyway next to the
+   message about Skärpning! and confirm. This is needed only once.
+3. Click the window that shows the screen share. macOS asks for permission
+   to record the screen: allow Skärpning! under System Settings > Privacy &
+   Security > Screen & System Audio Recording, and start it again if macOS
+   asks to.
+
+The sharpened image is then shown on top of the window. The panel at the
+top of the window switches between sharpened and original, and × quits.
+To update, replace the app in Applications with the one from a newer
+release.
+
+## Requirements for building
 
 - macOS 14 or later
 - Xcode or the Command Line Tools (`xcode-select --install`)
-- A trained model (see [Restoration model](#restoration-model)); without one
-  the app shows the original image
 
 ## Build and run
 
