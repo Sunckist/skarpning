@@ -91,9 +91,6 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        capture.onScreenRect = { [weak self] rect in
-            DispatchQueue.main.async { self?.overlay?.update(screenRect: rect) }
-        }
         capture.onStateChange = { [weak self] state in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -102,7 +99,9 @@ final class AppModel: ObservableObject {
                 case .capturing:
                     // The sharpened image is shown on top of the captured window.
                     self.mode = .sharpened
-                    self.overlay?.show()
+                    if let windowID = self.windowID {
+                        self.overlay?.show(over: windowID)
+                    }
                 case .idle:
                     // The window was closed: nothing left to sharpen.
                     NSApp.terminate(nil)
@@ -127,6 +126,8 @@ final class AppModel: ObservableObject {
     var isCapturing: Bool { captureState == .capturing }
 
     private var picker: WindowPicker?
+    /// The window being sharpened.
+    private var windowID: CGWindowID?
 
     /// Lets the user click the window to sharpen; quits if cancelled.
     func chooseWindow() {
@@ -137,6 +138,7 @@ final class AppModel: ObservableObject {
                 NSApp.terminate(nil)
                 return
             }
+            self?.windowID = windowID
             self?.capture.capture(windowID: windowID)
         }
         self.picker = picker

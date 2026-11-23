@@ -21,10 +21,6 @@ final class WindowCapture: NSObject {
 
     /// Called for every frame whose content changed.
     var onFrame: ((CIImage) -> Void)?
-    /// Called with the captured window's position on screen (global display
-    /// coordinates in points, origin top left), also for frames without new
-    /// content, so that moving the window is noticed.
-    var onScreenRect: ((CGRect) -> Void)?
     /// Called when the capture state changes.
     var onStateChange: ((State) -> Void)?
 
@@ -79,7 +75,6 @@ final class WindowCapture: NSObject {
                 self.source = Source(windowID: windowID, display: display, frame: frame)
                 DebugLog.log("capture: capturing the area \(frame) of display \(display.displayID)")
                 self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter))
-                self.onScreenRect?(frame)
                 self.startTracking()
             }
         }
@@ -140,7 +135,6 @@ final class WindowCapture: NSObject {
             stop()
             return
         }
-        onScreenRect?(current)
         guard !Self.roughlyEqual(current, frame) else { return }
         if display.frame.contains(CGPoint(x: current.midX, y: current.midY)), let filter = lastAreaFilter {
             self.source = Source(windowID: windowID, display: display, frame: current)
