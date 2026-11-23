@@ -102,7 +102,8 @@ final class FrameRenderer {
     /// Whether `restored` was restored from a frame captured with the window
     /// at the same place as `frame`, so it can be shown in its place.
     private static func matches(_ restored: CapturedFrame, _ frame: CapturedFrame) -> Bool {
-        sameRect(restored.window, frame.window) && restored.image.extent.size == frame.image.extent.size
+        sameRect(restored.window, frame.window) && sameRect(restored.area, frame.area)
+            && restored.image.extent.size == frame.image.extent.size
     }
 
     private static func sameRect(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -181,8 +182,8 @@ final class FrameRenderer {
         lock.unlock()
 
         DebugLog.log(every: 1, key: "draw.\(viewName)",
-                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.image.extent) of \($0.window)" } ?? "nil"), "
-                     + "restored \(restored.map { "\($0.image.extent) of \($0.window)" } ?? "nil"), mode \(mode)")
+                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.image.extent) of \($0.area) in \($0.window)" } ?? "nil"), "
+                     + "restored \(restored.map { "\($0.image.extent) of \($0.area) in \($0.window)" } ?? "nil"), mode \(mode)")
         let target = CGRect(origin: .zero, size: size)
         // Blue in debug mode: the view draws, but has no frame to show.
         let backgroundColor = DebugLog.isEnabled

@@ -112,7 +112,8 @@ final class OverlayController {
     private func track() {
         guard let window, let id = targetWindowID else { return }
 
-        guard let info = Self.info(of: id), info.isOnScreen, info.bounds.width > 1, info.bounds.height > 1 else {
+        guard let info = Self.info(of: id), info.isOnScreen, let area = Self.capturedPart(of: info.bounds),
+              area.width > 1, area.height > 1 else {
             // Minimized, hidden, on another space or closed.
             if window.isVisible { DebugLog.log("overlay: hidden, window \(id) is not on screen") }
             conceal()
@@ -146,11 +147,13 @@ final class OverlayController {
             let steadyTime = Date().timeIntervalSince(steadySince)
             let ready = renderer.hasFrame(of: bounds, restored: steadyTime < Self.restorationWaitTime)
             guard steadyTime >= Self.minimumSteadyTime, ready || steadyTime >= Self.frameWaitTime else { return }
-            DebugLog.log("overlay: shown over window \(id) at \(bounds) after \(Int(steadyTime * 1000)) ms"
+            DebugLog.log("overlay: shown over window \(id) at \(area) after \(Int(steadyTime * 1000)) ms"
                          + (ready ? "" : " without a frame of it"))
         }
 
-        let frame = Self.appKitFrame(fromDisplayRect: bounds)
+        // Only the part of the window on its display is captured, so the
+        // overlay covers only that part.
+        let frame = Self.appKitFrame(fromDisplayRect: area)
         let resized = window.frame.size != frame.size
         if window.frame != frame {
             window.setFrame(frame, display: false)
@@ -223,6 +226,19 @@ final class OverlayController {
               let bounds = CGRect(dictionaryRepresentation: boundsValue as! CFDictionary)
         else { return nil }
         return WindowInfo(bounds: bounds, isOnScreen: entry[kCGWindowIsOnscreen as String] as? Bool ?? false)
+    }
+
+    /// The part of `bounds` (global display coordinates) on the display
+    /// that shows most of it, like the part `WindowCapture` captures.
+    private static func capturedPart(of bounds: CGRect) -> CGRect? {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return nil }
+        return displays.prefix(Int(count))
+            .map { CGDisplayBounds($0).intersection(bounds) }
+            .filter { !$0.isNull }
+            .max { $0.width * $0.height < $1.width * $1.height }
     }
 
     /// Converts from display coordinates (origin top left of the main display)
