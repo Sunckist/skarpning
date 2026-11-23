@@ -10,6 +10,8 @@ struct CapturedFrame {
     var window: CGRect
     /// The screen area the frame shows: the part of `window` on its display.
     var area: CGRect
+    /// When the frame was captured, in host time (`mach_absolute_time`).
+    var time: UInt64
 }
 
 /// Captures the screen area a window covers and delivers each changed frame
@@ -301,7 +303,8 @@ extension WindowCapture: SCStreamOutput {
         let time = info[.displayTime] as? UInt64
         let isEarlier = placement.map { time ?? .max < $0.since } ?? false
         guard let placement = isEarlier ? previousPlacement : placement else { return }
-        onFrame?(CapturedFrame(image: image, window: placement.window, area: placement.area))
+        onFrame?(CapturedFrame(image: image, window: placement.window, area: placement.area,
+                               time: time ?? mach_absolute_time()))
     }
 }
 

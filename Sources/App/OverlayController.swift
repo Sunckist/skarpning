@@ -33,6 +33,12 @@ final class OverlayController {
     /// has kept them.
     private var lastBounds: CGRect?
     private var steadySince = Date.distantPast
+    /// Host time from which on captured frames show the window as it is
+    /// now: after it last moved, or came out from under other apps' windows.
+    private var freshSince: UInt64 = 0
+    /// Whether windows of other apps covered the captured window when last
+    /// tracked. The capture then shows them.
+    private var isCoveredByOtherApps = false
     /// Whether the overlay, shown transparent, fades in once it has drawn
     /// its first frame.
     private var fadesInOnNextFrame = false
@@ -139,9 +145,25 @@ final class OverlayController {
             isTargetSteady = false
             lastBounds = bounds
             steadySince = Date()
+            freshSince = mach_absolute_time()
             return
         }
         isTargetSteady = true
+
+        // When windows of other apps no longer cover the window, e.g. because
+        // it was brought to the front, the latest frames still show them, so
+        // the overlay waits for new ones like after a move.
+        let isCovered = Self.isCovered(id, bounds: bounds, ownerPID: info.ownerPID)
+        defer { isCoveredByOtherApps = isCovered }
+        if isCoveredByOtherApps && !isCovered {
+            freshSince = mach_absolute_time()
+            if window.isVisible {
+                DebugLog.log("overlay: hidden until window \(id), no longer covered, is captured again")
+                conceal()
+                steadySince = Date()
+                return
+            }
+        }
 
         let wasVisible = window.isVisible
         if !wasVisible {
@@ -152,7 +174,7 @@ final class OverlayController {
             // restored by the model, is ready, so that nothing out of place
             // flashes up.
             let steadyTime = Date().timeIntervalSince(steadySince)
-            let ready = renderer.hasFrame(of: bounds, restored: steadyTime < Self.restorationWaitTime)
+            let ready = renderer.hasFrame(of: bounds, since: freshSince, restored: steadyTime < Self.restorationWaitTime)
             guard steadyTime >= Self.minimumSteadyTime, ready || steadyTime >= Self.frameWaitTime else { return }
             DebugLog.log("overlay: shown over window \(id) at \(area) after \(Int(steadyTime * 1000)) ms"
                          + (ready ? "" : " without a frame of it"))
@@ -251,6 +273,7 @@ final class OverlayController {
     private struct WindowInfo {
         var bounds: CGRect
         var isOnScreen: Bool
+        var ownerPID: Int?
     }
 
     private static func info(of id: CGWindowID) -> WindowInfo? {
@@ -259,7 +282,25 @@ final class OverlayController {
               let boundsValue = entry[kCGWindowBounds as String],
               let bounds = CGRect(dictionaryRepresentation: boundsValue as! CFDictionary)
         else { return nil }
-        return WindowInfo(bounds: bounds, isOnScreen: entry[kCGWindowIsOnscreen as String] as? Bool ?? false)
+        return WindowInfo(bounds: bounds, isOnScreen: entry[kCGWindowIsOnscreen as String] as? Bool ?? false,
+                          ownerPID: entry[kCGWindowOwnerPID as String] as? Int)
+    }
+
+    /// Whether a normal window of another app than the window's own (and
+    /// Skärpning!) is in front of the window `id` and overlaps `bounds`.
+    private static func isCovered(_ id: CGWindowID, bounds: CGRect, ownerPID: Int?) -> Bool {
+        guard let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]]
+        else { return false }
+        let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
+        return above.contains { entry in
+            let pid = entry[kCGWindowOwnerPID as String] as? Int
+            guard (entry[kCGWindowLayer as String] as? Int) == 0, pid != ownPID, pid != ownerPID,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let boundsValue = entry[kCGWindowBounds as String],
+                  let other = CGRect(dictionaryRepresentation: boundsValue as! CFDictionary)
+            else { return false }
+            return !other.intersection(bounds).isEmpty
+        }
     }
 
     /// The part of `bounds` (global display coordinates) on the display
