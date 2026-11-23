@@ -8,7 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.regular)
+        // Not in the Dock, the app switcher or the menu bar: there is nothing
+        // to switch to, since the app has no windows of its own besides the
+        // picker, and it quits from the control panel.
+        app.setActivationPolicy(.accessory)
         app.run()
     }
 
@@ -28,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Not shown, since the app has no menu bar, but it gives ⌘Q and ⌘H
+    /// while the app is active, e.g. in the window picker.
     private func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 

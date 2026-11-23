@@ -107,6 +107,9 @@ final class AppModel: ObservableObject {
                     NSApp.terminate(nil)
                 case .failed(let reason):
                     self.overlay?.hide()
+                    // The app is not active otherwise, and the alert would
+                    // show behind other windows.
+                    NSApp.activate(ignoringOtherApps: true)
                     let alert = NSAlert()
                     alert.messageText = "Skärpning! could not capture the window"
                     alert.informativeText = reason
