@@ -341,7 +341,13 @@ extension WindowCapture: SCStreamDelegate {
         guard stream === self.stream else { return }
         self.stream = nil
         queue.async { [weak self] in self?.stopTracking() }
-        onStateChange?(.failed(error.localizedDescription))
+        if (error as? SCStreamError)?.code == .userStopped {
+            // Stopped from the screen recording indicator in the menu bar.
+            DebugLog.log("capture: stopped by the user")
+            onStateChange?(.idle)
+        } else {
+            onStateChange?(.failed(error.localizedDescription))
+        }
     }
 }
 
