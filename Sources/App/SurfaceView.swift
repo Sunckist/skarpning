@@ -21,6 +21,10 @@ final class SurfaceView: NSView {
     private static let maximumBuffers = 6
     private var isRendering = false
     private var needsAnotherDraw = false
+    /// Counts `clear()` calls, so that a frame whose render started before
+    /// the last one is not shown.
+    private var clearCount = 0
+    private var clearCountAtRenderStart = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -82,11 +86,16 @@ final class SurfaceView: NSView {
         }
         if free == nil { buffers.append(buffer) }
         isRendering = true
+        clearCountAtRenderStart = clearCount
         return buffer
     }
 
     /// Shows a rendered buffer. Call on the main thread once the GPU is done.
     func show(_ buffer: Buffer) {
+        guard clearCountAtRenderStart == clearCount else {
+            renderDidFinish()
+            return
+        }
         DebugLog.saveImage(Self.bitmap(of: buffer.surface), name: "overlay")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -94,6 +103,17 @@ final class SurfaceView: NSView {
         shown = buffer.surface
         CATransaction.commit()
         renderDidFinish()
+    }
+
+    /// Removes the shown frame, so the view is transparent until the next
+    /// frame is drawn. Main thread.
+    func clear() {
+        clearCount += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contents = nil
+        shown = nil
+        CATransaction.commit()
     }
 
     /// Call on the main thread when a render taken with `takeBuffer` ends.

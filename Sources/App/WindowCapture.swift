@@ -2,6 +2,14 @@ import CoreImage
 import CoreMedia
 import ScreenCaptureKit
 
+/// A captured frame and where it was captured.
+struct CapturedFrame {
+    var image: CIImage
+    /// The window's frame when the frame was captured, in global display
+    /// coordinates (points, origin top left).
+    var window: CGRect
+}
+
 /// Captures the screen area a window covers and delivers each changed frame
 /// as a `CIImage`.
 ///
@@ -20,7 +28,7 @@ final class WindowCapture: NSObject {
     }
 
     /// Called for every frame whose content changed.
-    var onFrame: ((CIImage) -> Void)?
+    var onFrame: ((CapturedFrame) -> Void)?
     /// Called when the capture state changes.
     var onStateChange: ((State) -> Void)?
 
@@ -35,6 +43,18 @@ final class WindowCapture: NSObject {
         var frame: CGRect
     }
     private var source: Source?
+    /// Where the frames were captured, from `since` (host time) on.
+    private struct Placement {
+        var window: CGRect
+        var since: UInt64
+    }
+    /// Where frames are captured since the stream applied its current
+    /// configuration, and where they were before. Frames that were captured
+    /// earlier but delivered later have the previous placement.
+    private var placement: Placement?
+    private var previousPlacement: Placement?
+    /// The window's frame when last tracked.
+    private var lastTrackedFrame: CGRect?
     /// Follows the window.
     private var trackingTimer: DispatchSourceTimer?
 
@@ -74,7 +94,8 @@ final class WindowCapture: NSObject {
                                              exceptingWindows: [])
                 self.source = Source(windowID: windowID, display: display, frame: frame)
                 DebugLog.log("capture: capturing the area \(frame) of display \(display.displayID)")
-                self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter))
+                self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter),
+                         window: frame)
                 self.startTracking()
             }
         }
@@ -100,12 +121,31 @@ final class WindowCapture: NSObject {
     private var lastAreaFilter: SCContentFilter?
 
     /// Starts the stream, or switches the running one to `filter`.
-    private func run(filter: SCContentFilter, configuration: SCStreamConfiguration) {
+    private func run(filter: SCContentFilter, configuration: SCStreamConfiguration, window: CGRect) {
         if let stream {
             stream.updateContentFilter(filter) { _ in }
-            stream.updateConfiguration(configuration) { _ in }
+            update(stream, configuration: configuration, window: window)
         } else {
+            placement = Placement(window: window, since: 0)
+            previousPlacement = nil
             start(with: filter, configuration: configuration)
+        }
+    }
+
+    /// Switches the stream to a configuration that captures the area of the
+    /// window at `window`.
+    private func update(_ stream: SCStream, configuration: SCStreamConfiguration, window: CGRect) {
+        stream.updateConfiguration(configuration) { [weak self] error in
+            let now = mach_absolute_time()
+            if let error {
+                DebugLog.log("capture: changing the area to \(window) failed: \(error)")
+                return
+            }
+            self?.queue.async {
+                guard let self else { return }
+                self.previousPlacement = self.placement
+                self.placement = Placement(window: window, since: now)
+            }
         }
     }
 
@@ -114,7 +154,7 @@ final class WindowCapture: NSObject {
     private func startTracking() {
         guard trackingTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        timer.schedule(deadline: .now() + 1.0 / 30, repeating: 1.0 / 30)
         timer.setEventHandler { [weak self] in self?.track() }
         timer.resume()
         trackingTimer = timer
@@ -123,11 +163,13 @@ final class WindowCapture: NSObject {
     private func stopTracking() {
         trackingTimer?.cancel()
         trackingTimer = nil
+        lastTrackedFrame = nil
     }
 
-    /// Moves the captured area along with the window.
+    /// Moves the captured area along with the window, once it keeps still:
+    /// while it is moved or resized the overlay is hidden anyway.
     private func track() {
-        guard let source, stream != nil else { return }
+        guard let source, let stream else { return }
         let windowID = source.windowID, display = source.display, frame = source.frame
         guard let current = Self.frame(of: windowID) else {
             // The window was closed.
@@ -135,10 +177,12 @@ final class WindowCapture: NSObject {
             stop()
             return
         }
-        guard !Self.roughlyEqual(current, frame) else { return }
+        let previous = lastTrackedFrame
+        lastTrackedFrame = current
+        guard !Self.roughlyEqual(current, frame), let previous, Self.roughlyEqual(current, previous) else { return }
         if display.frame.contains(CGPoint(x: current.midX, y: current.midY)), let filter = lastAreaFilter {
             self.source = Source(windowID: windowID, display: display, frame: current)
-            stream?.updateConfiguration(areaConfiguration(frame: current, display: display, filter: filter)) { _ in }
+            update(stream, configuration: areaConfiguration(frame: current, display: display, filter: filter), window: current)
         } else {
             // Moved to another display.
             self.source = Source(windowID: windowID, display: display, frame: current)
@@ -245,7 +289,12 @@ extension WindowCapture: SCStreamOutput {
         image = image.settingAlphaOne(in: image.extent)
         image = colorLock.stabilized(image, buffer: pixelBuffer)
 
-        onFrame?(image)
+        // Frames captured before the stream applied the current placement
+        // show the previous one.
+        let time = info[.displayTime] as? UInt64
+        let isEarlier = placement.map { time ?? .max < $0.since } ?? false
+        guard let placement = isEarlier ? previousPlacement : placement else { return }
+        onFrame?(CapturedFrame(image: image, window: placement.window))
     }
 }
 

@@ -34,9 +34,9 @@ final class FrameRenderer {
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     private let lock = NSLock()
-    private var latestFrame: CIImage?
+    private var latestFrame: CapturedFrame?
     /// The latest frame restored by the model; may lag behind `latestFrame`.
-    private var latestRestored: CIImage?
+    private var latestRestored: CapturedFrame?
     /// The views drawn into (the overlay).
     private let views = NSHashTable<SurfaceView>.weakObjects()
 
@@ -65,15 +65,16 @@ final class FrameRenderer {
     }
 
     /// Hands over a new frame. May be called from any thread.
-    func submit(_ frame: CIImage) {
+    func submit(_ frame: CapturedFrame) {
         lock.lock()
         latestFrame = frame
         lock.unlock()
         requestRedraw()
     }
 
-    /// Hands over a frame restored by the model. May be called from any thread.
-    func submitRestored(_ frame: CIImage) {
+    /// Hands over a frame restored by the model, with where the frame it was
+    /// restored from was captured. May be called from any thread.
+    func submitRestored(_ frame: CapturedFrame) {
         lock.lock()
         latestRestored = frame
         lock.unlock()
@@ -81,10 +82,32 @@ final class FrameRenderer {
     }
 
     /// The most recent captured frame. May be called from any thread.
-    var currentFrame: CIImage? {
+    var currentFrame: CapturedFrame? {
         lock.lock()
         defer { lock.unlock() }
         return latestFrame
+    }
+
+    /// Whether the latest frame was captured with the window at `window`,
+    /// and, if `restored` and the sharpened image shows, whether the model
+    /// has restored such a frame. Main thread.
+    func hasFrame(of window: CGRect, restored: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let latestFrame, Self.sameRect(latestFrame.window, window) else { return false }
+        guard restored, mode != .original else { return true }
+        return latestRestored.map { Self.matches($0, latestFrame) } ?? false
+    }
+
+    /// Whether `restored` was restored from a frame captured with the window
+    /// at the same place as `frame`, so it can be shown in its place.
+    private static func matches(_ restored: CapturedFrame, _ frame: CapturedFrame) -> Bool {
+        sameRect(restored.window, frame.window) && restored.image.extent.size == frame.image.extent.size
+    }
+
+    private static func sameRect(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5
+            && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
     }
 
     func clear() {
@@ -158,8 +181,8 @@ final class FrameRenderer {
         lock.unlock()
 
         DebugLog.log(every: 1, key: "draw.\(viewName)",
-                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.extent)" } ?? "nil"), "
-                     + "restored \(restored.map { "\($0.extent)" } ?? "nil"), mode \(mode)")
+                     "draw [\(viewName)]: target \(size), frame \(frame.map { "\($0.image.extent) of \($0.window)" } ?? "nil"), "
+                     + "restored \(restored.map { "\($0.image.extent) of \($0.window)" } ?? "nil"), mode \(mode)")
         let target = CGRect(origin: .zero, size: size)
         // Blue in debug mode: the view draws, but has no frame to show.
         let backgroundColor = DebugLog.isEnabled
@@ -167,7 +190,7 @@ final class FrameRenderer {
         let background = CIImage(color: backgroundColor).cropped(to: target)
 
         var output = background
-        if let frame, frame.extent.width > 0, frame.extent.height > 0 {
+        if let frame, frame.image.extent.width > 0, frame.image.extent.height > 0 {
             output = composeFrame(frame, restored: restored, in: size, backingScale: backingScale)
                 .composited(over: background)
         }
@@ -188,13 +211,15 @@ final class FrameRenderer {
     }
 
     /// Scales the frame to fit, centers it and applies the view mode.
-    private func composeFrame(_ frame: CIImage, restored: CIImage?, in size: CGSize, backingScale: CGFloat) -> CIImage {
+    private func composeFrame(_ captured: CapturedFrame, restored: CapturedFrame?, in size: CGSize,
+                              backingScale: CGFloat) -> CIImage {
+        let frame = captured.image
         let scale = min(size.width / frame.extent.width, size.height / frame.extent.height)
 
         /// The model's restoration, or the original until the model has
-        /// caught up with a frame of this size (or if there is no model).
+        /// caught up with a frame of this area (or if there is no model).
         func sharpened() -> CIImage {
-            let image = restored.flatMap { $0.extent.size == frame.extent.size ? $0 : nil } ?? frame
+            let image = restored.flatMap { Self.matches($0, captured) ? $0.image : nil } ?? frame
             return ImagePipeline.lanczos(image, scale: scale)
         }
 

@@ -29,19 +29,25 @@ final class OverlayController {
     /// The captured window.
     private var targetWindowID: CGWindowID?
 
+    /// The captured window's bounds when last tracked, and since when it
+    /// has kept them.
+    private var lastBounds: CGRect?
+    private var steadySince = Date.distantPast
+
     init(renderer: FrameRenderer) {
         self.renderer = renderer
     }
 
     var isShown: Bool { window != nil }
 
-    /// Whether the overlay is on screen over the captured window (false
-    /// while the window is minimized, hidden or on another space).
-    private(set) var isTargetVisible = true {
-        didSet { if isTargetVisible != oldValue { onTargetVisibilityChange?() } }
+    /// Whether the captured window is on screen and keeps still, so that the
+    /// overlay shows or is about to (false while the window is minimized,
+    /// hidden, on another space, or being moved or resized).
+    private(set) var isTargetSteady = true {
+        didSet { if isTargetSteady != oldValue { onTargetSteadinessChange?() } }
     }
-    /// Called on the main thread when `isTargetVisible` changes.
-    var onTargetVisibilityChange: (() -> Void)?
+    /// Called on the main thread when `isTargetSteady` changes.
+    var onTargetSteadinessChange: (() -> Void)?
 
     /// Shows the overlay on top of the window `windowID`.
     func show(over windowID: CGWindowID) {
@@ -89,9 +95,19 @@ final class OverlayController {
         window = nil
         view = nil
         targetWindowID = nil
+        lastBounds = nil
     }
 
     // MARK: - Tracking
+
+    /// How long the window must keep still before the overlay shows again.
+    private static let minimumSteadyTime: TimeInterval = 0.1
+    /// How long the overlay waits for the model to restore the first frame
+    /// of the window's new area before it shows the original instead.
+    private static let restorationWaitTime: TimeInterval = 0.5
+    /// How long the overlay waits for a frame of the window's new area at
+    /// all before it shows whatever it has, so it cannot stay hidden.
+    private static let frameWaitTime: TimeInterval = 1
 
     private func track() {
         guard let window, let id = targetWindowID else { return }
@@ -99,15 +115,41 @@ final class OverlayController {
         guard let info = Self.info(of: id), info.isOnScreen, info.bounds.width > 1, info.bounds.height > 1 else {
             // Minimized, hidden, on another space or closed.
             if window.isVisible { DebugLog.log("overlay: hidden, window \(id) is not on screen") }
-            window.orderOut(nil)
-            isTargetVisible = false
-            handle.hide()
-            controlPanel?.hide()
+            conceal()
+            isTargetSteady = false
+            lastBounds = nil
             return
         }
         let bounds = info.bounds
 
+        // While the window is moved or resized, the overlay cannot keep up
+        // with it, and the capture still shows the area the window left, so
+        // the overlay is hidden and the window itself shows.
+        if bounds != lastBounds {
+            if window.isVisible { DebugLog.log("overlay: hidden while window \(id) moves to \(bounds)") }
+            conceal()
+            isTargetSteady = false
+            lastBounds = bounds
+            steadySince = Date()
+            return
+        }
+        isTargetSteady = true
+
         let wasVisible = window.isVisible
+        if !wasVisible {
+            // Not while a mouse button is down: the window may still be
+            // dragged, even if it keeps still for the moment.
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            // Show again once a frame of the window at its new place,
+            // restored by the model, is ready, so that nothing out of place
+            // flashes up.
+            let steadyTime = Date().timeIntervalSince(steadySince)
+            let ready = renderer.hasFrame(of: bounds, restored: steadyTime < Self.restorationWaitTime)
+            guard steadyTime >= Self.minimumSteadyTime, ready || steadyTime >= Self.frameWaitTime else { return }
+            DebugLog.log("overlay: shown over window \(id) at \(bounds) after \(Int(steadyTime * 1000)) ms"
+                         + (ready ? "" : " without a frame of it"))
+        }
+
         let frame = Self.appKitFrame(fromDisplayRect: bounds)
         let resized = window.frame.size != frame.size
         if window.frame != frame {
@@ -120,7 +162,6 @@ final class OverlayController {
             window.order(.above, relativeTo: Int(id))
         }
 
-        isTargetVisible = true
         if window.isVisible {
             controlPanel?.show(on: window.frame, above: window)
         }
@@ -141,6 +182,19 @@ final class OverlayController {
         if !wasVisible || resized {
             view?.needsDisplay = true
         }
+    }
+
+    /// Takes the overlay and its controls off screen. The overlay's image is
+    /// dropped, so that it shows transparent, not out of place or stretched,
+    /// until the next frame is drawn when it shows again.
+    private func conceal() {
+        guard let window else { return }
+        if window.isVisible {
+            window.orderOut(nil)
+            view?.clear()
+        }
+        handle.hide()
+        controlPanel?.hide()
     }
 
     /// Whether the overlay is on screen and in front of the window `id`.
