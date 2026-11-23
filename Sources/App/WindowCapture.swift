@@ -2,12 +2,14 @@ import CoreImage
 import CoreMedia
 import ScreenCaptureKit
 
-/// A captured frame and where it was captured.
+/// A captured frame and where it was captured. Rectangles are in global
+/// display coordinates (points, origin top left).
 struct CapturedFrame {
     var image: CIImage
-    /// The window's frame when the frame was captured, in global display
-    /// coordinates (points, origin top left).
+    /// The window's frame when the frame was captured.
     var window: CGRect
+    /// The screen area the frame shows: the part of `window` on its display.
+    var area: CGRect
 }
 
 /// Captures the screen area a window covers and delivers each changed frame
@@ -46,6 +48,7 @@ final class WindowCapture: NSObject {
     /// Where the frames were captured, from `since` (host time) on.
     private struct Placement {
         var window: CGRect
+        var area: CGRect
         var since: UInt64
     }
     /// Where frames are captured since the stream applied its current
@@ -94,22 +97,25 @@ final class WindowCapture: NSObject {
                                              exceptingWindows: [])
                 self.source = Source(windowID: windowID, display: display, frame: frame)
                 DebugLog.log("capture: capturing the area \(frame) of display \(display.displayID)")
-                self.run(filter: filter, configuration: self.areaConfiguration(frame: frame, display: display, filter: filter),
-                         window: frame)
+                let (configuration, area) = self.areaConfiguration(frame: frame, display: display, filter: filter)
+                self.run(filter: filter, configuration: configuration, window: frame, area: area)
                 self.startTracking()
             }
         }
     }
 
-    private func areaConfiguration(frame: CGRect, display: SCDisplay, filter: SCContentFilter) -> SCStreamConfiguration {
-        let local = frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-            .intersection(CGRect(origin: .zero, size: display.frame.size))
+    /// A configuration that captures the part of `frame` on `display`, and
+    /// that part in global display coordinates.
+    private func areaConfiguration(frame: CGRect, display: SCDisplay,
+                                   filter: SCContentFilter) -> (SCStreamConfiguration, CGRect) {
+        let area = frame.intersection(display.frame)
+        let local = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
         let scale = CGFloat(filter.pointPixelScale)
         let config = makeConfiguration(pixelSize: CGSize(width: max(2, (local.width * scale).rounded()),
                                                          height: max(2, (local.height * scale).rounded())))
         config.sourceRect = local
         lastAreaFilter = filter
-        return config
+        return (config, area)
     }
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -121,30 +127,30 @@ final class WindowCapture: NSObject {
     private var lastAreaFilter: SCContentFilter?
 
     /// Starts the stream, or switches the running one to `filter`.
-    private func run(filter: SCContentFilter, configuration: SCStreamConfiguration, window: CGRect) {
+    private func run(filter: SCContentFilter, configuration: SCStreamConfiguration, window: CGRect, area: CGRect) {
         if let stream {
             stream.updateContentFilter(filter) { _ in }
-            update(stream, configuration: configuration, window: window)
+            update(stream, configuration: configuration, window: window, area: area)
         } else {
-            placement = Placement(window: window, since: 0)
+            placement = Placement(window: window, area: area, since: 0)
             previousPlacement = nil
             start(with: filter, configuration: configuration)
         }
     }
 
-    /// Switches the stream to a configuration that captures the area of the
+    /// Switches the stream to a configuration that captures `area` of the
     /// window at `window`.
-    private func update(_ stream: SCStream, configuration: SCStreamConfiguration, window: CGRect) {
+    private func update(_ stream: SCStream, configuration: SCStreamConfiguration, window: CGRect, area: CGRect) {
         stream.updateConfiguration(configuration) { [weak self] error in
             let now = mach_absolute_time()
             if let error {
-                DebugLog.log("capture: changing the area to \(window) failed: \(error)")
+                DebugLog.log("capture: changing the area to \(area) failed: \(error)")
                 return
             }
             self?.queue.async {
                 guard let self else { return }
                 self.previousPlacement = self.placement
-                self.placement = Placement(window: window, since: now)
+                self.placement = Placement(window: window, area: area, since: now)
             }
         }
     }
@@ -182,7 +188,8 @@ final class WindowCapture: NSObject {
         guard !Self.roughlyEqual(current, frame), let previous, Self.roughlyEqual(current, previous) else { return }
         if display.frame.contains(CGPoint(x: current.midX, y: current.midY)), let filter = lastAreaFilter {
             self.source = Source(windowID: windowID, display: display, frame: current)
-            update(stream, configuration: areaConfiguration(frame: current, display: display, filter: filter), window: current)
+            let (configuration, area) = areaConfiguration(frame: current, display: display, filter: filter)
+            update(stream, configuration: configuration, window: current, area: area)
         } else {
             // Moved to another display.
             self.source = Source(windowID: windowID, display: display, frame: current)
@@ -294,7 +301,7 @@ extension WindowCapture: SCStreamOutput {
         let time = info[.displayTime] as? UInt64
         let isEarlier = placement.map { time ?? .max < $0.since } ?? false
         guard let placement = isEarlier ? previousPlacement : placement else { return }
-        onFrame?(CapturedFrame(image: image, window: placement.window))
+        onFrame?(CapturedFrame(image: image, window: placement.window, area: placement.area))
     }
 }
 
