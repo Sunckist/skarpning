@@ -67,7 +67,7 @@ final class AppModel: ObservableObject {
     /// Guards `restorer`, `pendingFrame` and `isRestoring`.
     private let pendingLock = NSLock()
     private var restorer: ModelRestorer?
-    private var pendingFrame: CIImage?
+    private var pendingFrame: CapturedFrame?
     private var isRestoring = false
 
     init() {
@@ -75,15 +75,15 @@ final class AppModel: ObservableObject {
         overlay = renderer.map(OverlayController.init)
         overlay?.controlPanel = ControlPanel(model: self)
         overlay?.onDividerDrag = { [weak self] fraction in self?.splitFraction = fraction }
-        overlay?.onTargetVisibilityChange = { [weak self] in self?.updateRestorationNeeded() }
+        overlay?.onTargetSteadinessChange = { [weak self] in self?.updateRestorationNeeded() }
         loadModel()
 
-        capture.onFrame = { [weak self] image in
+        capture.onFrame = { [weak self] frame in
             guard let self else { return }
-            self.renderer?.submit(image)
-            DebugLog.saveImage(self.restoreContext.createCGImage(image, from: image.extent), name: "capture")
-            self.restore(image)
-            let size = image.extent.size
+            self.renderer?.submit(frame)
+            DebugLog.saveImage(self.restoreContext.createCGImage(frame.image, from: frame.image.extent), name: "capture")
+            self.restore(frame)
+            let size = frame.image.extent.size
             DispatchQueue.main.async {
                 self.frameCount += 1
                 if self.sourceSize != size {
@@ -258,14 +258,14 @@ final class AppModel: ObservableObject {
 
     /// Queues `frame` for restoration. May be called from any thread.
     /// Whether the restoration shows: not in Original mode, and not while
-    /// the overlay is hidden (window minimized or on another space). Guarded
-    /// by `pendingLock`.
+    /// the overlay is hidden (window minimized, on another space, or being
+    /// moved or resized). Guarded by `pendingLock`.
     private var isRestorationNeeded = true
 
     /// Updates `isRestorationNeeded`; when it becomes true, the current frame
     /// is restored, since a static share sends no new frames. Main thread.
     private func updateRestorationNeeded() {
-        let needed = mode != .original && (overlay?.isTargetVisible ?? true)
+        let needed = mode != .original && (overlay?.isTargetSteady ?? true)
         pendingLock.lock()
         let became = needed && !isRestorationNeeded
         isRestorationNeeded = needed
@@ -275,7 +275,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func restore(_ frame: CIImage) {
+    private func restore(_ frame: CapturedFrame) {
         pendingLock.lock()
         guard let restorer, isRestorationNeeded else {
             pendingLock.unlock()
@@ -301,15 +301,17 @@ final class AppModel: ObservableObject {
 
                 let started = Date()
                 do {
-                    let restored = try restorer.restore(frame, context: self.restoreContext)
-                    self.renderer?.submitRestored(restored)
+                    let restored = try restorer.restore(frame.image, context: self.restoreContext)
+                    var restoredFrame = frame
+                    restoredFrame.image = restored
+                    self.renderer?.submitRestored(restoredFrame)
                     let timings = restorer.lastTimings
                     DebugLog.log(every: 1, key: "model",
                                  String(format: "model: restored %@ in %.0f ms (%d/%d tiles changed, prediction %.0f ms), "
                                         + "mean brightness in %.0f, out %.0f, extent out %@",
-                                        "\(frame.extent)", Date().timeIntervalSince(started) * 1000,
+                                        "\(frame.image.extent)", Date().timeIntervalSince(started) * 1000,
                                         timings.changedTiles, timings.tiles, timings.prediction,
-                                        self.meanBrightness(frame), self.meanBrightness(restored), "\(restored.extent)"))
+                                        self.meanBrightness(frame.image), self.meanBrightness(restored), "\(restored.extent)"))
                 } catch {
                     DebugLog.log("model: restoration failed: \(error)")
                 }
