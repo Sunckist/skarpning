@@ -89,14 +89,15 @@ final class FrameRenderer {
     }
 
     /// Whether the latest frame was captured with the window at `window`,
-    /// and, if `restored` and the sharpened image shows, whether the model
-    /// has restored such a frame. Main thread.
-    func hasFrame(of window: CGRect, restored: Bool) -> Bool {
+    /// at host time `since` or later, and, if `restored` and the sharpened
+    /// image shows, whether the model has restored such a frame. Main thread.
+    func hasFrame(of window: CGRect, since: UInt64, restored: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let latestFrame, Self.sameRect(latestFrame.window, window) else { return false }
+        guard let latestFrame, Self.sameRect(latestFrame.window, window), latestFrame.time >= since
+        else { return false }
         guard restored, mode != .original else { return true }
-        return latestRestored.map { Self.matches($0, latestFrame) } ?? false
+        return latestRestored.map { Self.matches($0, latestFrame) && $0.time >= since } ?? false
     }
 
     /// Whether `restored` was restored from a frame captured with the window
