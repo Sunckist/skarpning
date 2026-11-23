@@ -136,6 +136,7 @@ final class WindowCapture: NSObject {
         } else {
             placement = Placement(window: window, area: area, since: 0)
             previousPlacement = nil
+            colorLock.reset()
             start(with: filter, configuration: configuration)
         }
     }
@@ -153,6 +154,8 @@ final class WindowCapture: NSObject {
                 guard let self else { return }
                 self.previousPlacement = self.placement
                 self.placement = Placement(window: window, area: area, since: now)
+                // The colors of another area say nothing about this one.
+                self.colorLock.reset()
             }
         }
     }
@@ -365,6 +368,16 @@ final class ColorLock {
     /// offset applied then). Frames are matched to it, not to the previous
     /// frame, so that the correction cannot swing back and forth.
     private var reference: [[Double]] = []
+
+    /// Forgets the reference and the offset, so the next frame is taken as
+    /// it is. Call when the captured area changes: an offset found while
+    /// the window moved (when frames show what passes behind it, and much of
+    /// a dark screen may change a little) would otherwise stay and tint
+    /// every later frame.
+    func reset() {
+        offset = [0, 0, 0]
+        reference = []
+    }
 
     func stabilized(_ image: CIImage, buffer: CVPixelBuffer) -> CIImage {
         let raw = Self.samples(buffer)
