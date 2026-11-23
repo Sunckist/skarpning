@@ -173,7 +173,8 @@ final class OverlayController {
         // When windows of other apps no longer cover the window, e.g. because
         // it was brought to the front, the latest frames still show them, so
         // the overlay waits for new ones like after a move.
-        let isCovered = Self.isCovered(id, bounds: bounds, ownerPID: info.ownerPID)
+        let covering = Self.coveringWindows(id, bounds: bounds, ownerPID: info.ownerPID)
+        let isCovered = covering.ofOtherApps
         defer { isCoveredByOtherApps = isCovered }
         if isCoveredByOtherApps && !isCovered {
             freshSince = mach_absolute_time()
@@ -212,7 +213,22 @@ final class OverlayController {
             window.setFrame(frame, display: false)
         }
 
-        window.level = .normal
+        // While the window's app is active and no other window covers the
+        // window, the overlay floats above normal windows: a click in the
+        // window brings it to the front, and would otherwise put it in front
+        // of the overlay for a moment. Otherwise the overlay is a normal
+        // window just above the captured one, so other windows can be in
+        // front of it.
+        let isAppActive = info.ownerPID.map { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t($0) }
+            ?? false
+        let level: NSWindow.Level = isAppActive && !covering.any ? .floating : .normal
+        if window.level != level {
+            DebugLog.log("overlay: level \(level == .floating ? "floating" : "normal") over window \(id)")
+            window.level = level
+            // A new level puts the overlay in front of all windows of that
+            // level, so it is ordered just above the captured window again.
+            if window.isVisible { window.order(.above, relativeTo: Int(id)) }
+        }
         if !isAbove(id) {
             DebugLog.log("overlay: reordered above window \(id)")
             window.order(.above, relativeTo: Int(id))
@@ -328,21 +344,25 @@ final class OverlayController {
                           ownerPID: entry[kCGWindowOwnerPID as String] as? Int)
     }
 
-    /// Whether a normal window of another app than the window's own (and
-    /// Skärpning!) is in front of the window `id` and overlaps `bounds`.
-    private static func isCovered(_ id: CGWindowID, bounds: CGRect, ownerPID: Int?) -> Bool {
+    /// Whether normal windows (other than Skärpning!'s) are in front of the
+    /// window `id` and overlap `bounds`: any, and any of another app than
+    /// the window's own (`ownerPID`).
+    private static func coveringWindows(_ id: CGWindowID, bounds: CGRect,
+                                        ownerPID: Int?) -> (any: Bool, ofOtherApps: Bool) {
         guard let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]]
-        else { return false }
+        else { return (false, false) }
         let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
-        return above.contains { entry in
+        let covering = above.filter { entry in
             let pid = entry[kCGWindowOwnerPID as String] as? Int
-            guard (entry[kCGWindowLayer as String] as? Int) == 0, pid != ownPID, pid != ownerPID,
+            guard (entry[kCGWindowLayer as String] as? Int) == 0, pid != ownPID,
                   (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let boundsValue = entry[kCGWindowBounds as String],
                   let other = CGRect(dictionaryRepresentation: boundsValue as! CFDictionary)
             else { return false }
             return !other.intersection(bounds).isEmpty
         }
+        return (!covering.isEmpty,
+                covering.contains { ($0[kCGWindowOwnerPID as String] as? Int) != ownerPID })
     }
 
     /// The part of `bounds` (global display coordinates) on the display
