@@ -22,6 +22,8 @@ final class ControlPanel {
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+        // Shows and hides along with the overlay, without animation.
+        panel.animationBehavior = .none
         panel.contentView = content
     }
 
