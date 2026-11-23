@@ -58,6 +58,9 @@ final class DividerHandle {
         }
     }
 
+    /// The handle's window, which fades along with the overlay.
+    var window: NSWindow { panel }
+
     func hide() {
         panel.orderOut(nil)
     }
