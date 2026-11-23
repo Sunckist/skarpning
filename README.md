@@ -48,6 +48,11 @@ model from `Models/` and no development paths) and packages it as
 Without an Apple Developer ID, Gatekeeper blocks the first start on other
 Macs: open the app with right click > Open, or allow it under System
 Settings > Privacy & Security.
+`scripts/release.sh 0.2.0` publishes a release: it sets the version,
+packages the disk image, commits the version, pushes main and creates the
+GitHub release `v0.2.0` with the image attached. The release notes are the
+commits since the previous release, unless given as a second argument. It
+needs the GitHub CLI (`gh`) signed in and asks before publishing.
 The build bundles `build/models/Restoration.mlpackage` if it exists, else
 the default model from `Models/` (see [Models](#models)). A development build prefers the file
 in `build/models` itself and reloads it when it changes, so a newly
