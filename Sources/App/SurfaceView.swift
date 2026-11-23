@@ -14,6 +14,8 @@ final class SurfaceView: NSView {
     }
 
     weak var renderer: FrameRenderer?
+    /// Called on the main thread after a frame is shown.
+    var onShow: (() -> Void)?
 
     private var buffers: [Buffer] = []
     /// The surface currently set as the layer's contents.
@@ -103,6 +105,7 @@ final class SurfaceView: NSView {
         shown = buffer.surface
         CATransaction.commit()
         renderDidFinish()
+        onShow?()
     }
 
     /// Removes the shown frame, so the view is transparent until the next

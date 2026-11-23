@@ -34,6 +34,8 @@ final class DividerHandle {
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+        // Shows and hides along with the overlay, without animation.
+        panel.animationBehavior = .none
         panel.contentView = view
         view.onDrag = { [weak self] screenX in self?.dragged(to: screenX) }
     }

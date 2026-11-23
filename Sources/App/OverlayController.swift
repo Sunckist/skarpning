@@ -33,6 +33,9 @@ final class OverlayController {
     /// has kept them.
     private var lastBounds: CGRect?
     private var steadySince = Date.distantPast
+    /// Whether the overlay, shown transparent, fades in once it has drawn
+    /// its first frame.
+    private var fadesInOnNextFrame = false
 
     init(renderer: FrameRenderer) {
         self.renderer = renderer
@@ -63,6 +66,9 @@ final class OverlayController {
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+        // Without this, macOS animates the overlay in, growing from the
+        // middle, each time it shows again after the window was moved.
+        window.animationBehavior = .none
         window.title = "Sharpen Overlay"
         if DebugLog.isEnabled {
             // Pink means the Metal view does not draw at all.
@@ -71,6 +77,7 @@ final class OverlayController {
 
         let view = SurfaceView(frame: .zero)
         renderer.attach(to: view)
+        view.onShow = { [weak self] in self?.frameShown() }
         window.contentView = view
 
         self.window = window
@@ -149,6 +156,10 @@ final class OverlayController {
             guard steadyTime >= Self.minimumSteadyTime, ready || steadyTime >= Self.frameWaitTime else { return }
             DebugLog.log("overlay: shown over window \(id) at \(area) after \(Int(steadyTime * 1000)) ms"
                          + (ready ? "" : " without a frame of it"))
+            // Shown transparent, and faded in once it has drawn, so that it
+            // blends from the window below to the sharpened image.
+            setAlpha(0)
+            fadesInOnNextFrame = true
         }
 
         // Only the part of the window on its display is captured, so the
@@ -192,12 +203,35 @@ final class OverlayController {
     /// until the next frame is drawn when it shows again.
     private func conceal() {
         guard let window else { return }
+        fadesInOnNextFrame = false
         if window.isVisible {
             window.orderOut(nil)
             view?.clear()
         }
         handle.hide()
         controlPanel?.hide()
+    }
+
+    /// How long the overlay takes to fade in.
+    private static let fadeInDuration: TimeInterval = 0.15
+
+    /// Fades the overlay in if it waits for its first frame.
+    private func frameShown() {
+        guard fadesInOnNextFrame, let window, window.isVisible else { return }
+        fadesInOnNextFrame = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.fadeInDuration
+            window.animator().alphaValue = 1
+        }
+    }
+
+    /// Sets the overlay's opacity at once, ending a fade in progress.
+    private func setAlpha(_ alpha: CGFloat) {
+        guard let window else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            window.animator().alphaValue = alpha
+        }
     }
 
     /// Whether the overlay is on screen and in front of the window `id`.
