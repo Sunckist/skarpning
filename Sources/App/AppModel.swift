@@ -103,7 +103,8 @@ final class AppModel: ObservableObject {
                         self.overlay?.show(over: windowID)
                     }
                 case .idle:
-                    // The window was closed: nothing left to sharpen.
+                    // The window was closed, or the capture was stopped from
+                    // the menu bar: nothing left to sharpen.
                     NSApp.terminate(nil)
                 case .failed(let reason):
                     self.overlay?.hide()
