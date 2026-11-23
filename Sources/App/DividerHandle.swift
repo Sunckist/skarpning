@@ -52,8 +52,11 @@ final class DividerHandle {
         if panel.frame != frame {
             panel.setFrame(frame, display: false)
         }
+        // A new level puts the panel in front of all windows of that level,
+        // so it is ordered just above the overlay again.
+        let levelChanged = panel.level != overlay.level
         panel.level = overlay.level
-        if !panel.isVisible || !isDirectlyAbove(overlay) {
+        if levelChanged || !panel.isVisible || !isDirectlyAbove(overlay) {
             panel.order(.above, relativeTo: overlay.windowNumber)
         }
     }

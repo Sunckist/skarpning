@@ -41,8 +41,11 @@ final class ControlPanel {
         if panel.frame != target {
             panel.setFrame(target, display: true)
         }
+        // A new level puts the panel in front of all windows of that level,
+        // so it is ordered just above the overlay again.
+        let levelChanged = panel.level != overlay.level
         panel.level = overlay.level
-        if !panel.isVisible || !isDirectlyAbove(overlay) {
+        if levelChanged || !panel.isVisible || !isDirectlyAbove(overlay) {
             panel.order(.above, relativeTo: overlay.windowNumber)
         }
     }
