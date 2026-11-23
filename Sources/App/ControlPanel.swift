@@ -51,6 +51,9 @@ final class ControlPanel {
         panel.orderOut(nil)
     }
 
+    /// The panel's window, which fades along with the overlay.
+    var window: NSWindow { panel }
+
     private func isDirectlyAbove(_ window: NSWindow) -> Bool {
         guard let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow],
                                                      CGWindowID(window.windowNumber)) as? [[String: Any]]

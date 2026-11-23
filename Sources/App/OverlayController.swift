@@ -10,6 +10,12 @@ final class OverlayController {
     private var window: NSWindow?
     private var view: SurfaceView?
     private var timer: Timer?
+    /// Tracks the captured window closely for a moment after clicks and app
+    /// switches, see `trackClosely()`.
+    private var closeTimer: Timer?
+    private var closeTrackingEnd = Date.distantPast
+    private var mouseMonitor: Any?
+    private var activationObserver: NSObjectProtocol?
     private let handle = DividerHandle()
     /// The app's controls, docked at the top of the captured window.
     var controlPanel: ControlPanel?
@@ -93,12 +99,26 @@ final class OverlayController {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             self?.track()
         }
+        // A click in the captured window, or switching to its app, brings it
+        // in front of the overlay.
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] _ in self?.trackClosely()
+        }
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.trackClosely() }
         track()
     }
 
     func hide() {
         timer?.invalidate()
         timer = nil
+        closeTimer?.invalidate()
+        closeTimer = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
         if let view {
             renderer.detach(from: view)
         }
@@ -241,18 +261,40 @@ final class OverlayController {
     private func frameShown() {
         guard fadesInOnNextFrame, let window, window.isVisible else { return }
         fadesInOnNextFrame = false
+        setAlpha(1, duration: Self.fadeInDuration)
+    }
+
+    /// Sets the opacity of the overlay and its controls, at once (ending a
+    /// fade in progress) or fading over `duration`.
+    private func setAlpha(_ alpha: CGFloat, duration: TimeInterval = 0) {
+        let windows = [window, controlPanel?.window, handle.window].compactMap { $0 }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.fadeInDuration
-            window.animator().alphaValue = 1
+            context.duration = duration
+            for window in windows {
+                window.animator().alphaValue = alpha
+            }
         }
     }
 
-    /// Sets the overlay's opacity at once, ending a fade in progress.
-    private func setAlpha(_ alpha: CGFloat) {
-        guard let window else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            window.animator().alphaValue = alpha
+    /// How long and how often the window is tracked after a click or an
+    /// app switch.
+    private static let closeTrackingDuration: TimeInterval = 0.4
+    private static let closeTrackingInterval: TimeInterval = 1.0 / 120
+
+    /// Tracks the window often for a moment, so that the overlay is put back
+    /// in front of it quickly when a click or an app switch brings it to the
+    /// front, instead of disappearing for up to a tracking interval.
+    private func trackClosely() {
+        closeTrackingEnd = Date().addingTimeInterval(Self.closeTrackingDuration)
+        guard closeTimer == nil else { return }
+        closeTimer = Timer.scheduledTimer(withTimeInterval: Self.closeTrackingInterval, repeats: true) {
+            [weak self] timer in
+            guard let self, Date() < self.closeTrackingEnd else {
+                timer.invalidate()
+                self?.closeTimer = nil
+                return
+            }
+            self.track()
         }
     }
 
