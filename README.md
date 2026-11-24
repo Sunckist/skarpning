@@ -154,8 +154,9 @@ scripts/eval.sh --pairs build/dataset/real/val   # score the model on real share
 ```
 
 `real-pairs` matches the two views with SIFT, crops matching areas and skips
-screenshots where the receiver lagged behind. About one in eight pairs is
-kept for validation only.
+screenshots where the receiver lagged behind, or where the meeting app shows
+the share larger than the shared window (there is no crisp original at that
+size). About one in eight pairs is kept for validation only.
 
 The loss is squared error in luma, chroma (weighted lower) and luma
 gradients. An L1 loss barely moves away from the input: for blurred text on

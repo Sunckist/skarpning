@@ -11,6 +11,12 @@ scaled to the same size, as the reference (<name>-ref.png). Screenshots
 where the two did not show the same content (the receiver lags behind) or
 where no consistent match is found are skipped.
 
+The smaller of the two views is taken to be the receiver's. When the
+meeting app shows the share larger than the shared window, it is the other
+way around, and there is no crisp original at the receiver's size either,
+so those screenshots are skipped too: they are recognized by the supposed
+receiver's view being about as sharp as the sender's or sharper.
+
 Pairs whose name sorts last (about one in eight) go to <out>/val, the rest
 to <out>/train, so that a few real shares are only used for evaluation.
 
@@ -103,6 +109,12 @@ def make_pair(image: np.ndarray, matrix: np.ndarray, points: np.ndarray, margin:
     return receiver, sender, scale
 
 
+def sharpness(image: np.ndarray) -> float:
+    """Mean absolute Laplacian of the luma: higher for crisper edges."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    return float(np.abs(cv2.Laplacian(gray, cv2.CV_32F)).mean())
+
+
 def psnr(a: np.ndarray, b: np.ndarray) -> float:
     mse = np.mean((a.astype(np.float32) - b.astype(np.float32)) ** 2)
     return 10 * np.log10(255 ** 2 / max(mse, 1e-6))
@@ -133,6 +145,10 @@ def main() -> None:
     parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build" / "dataset" / "real")
     parser.add_argument("--min-psnr", type=float, default=22.0,
                         help="skip pairs that differ more than this (receiver behind the sender)")
+    parser.add_argument("--max-sharpness", type=float, default=0.87,
+                        help="skip pairs whose input is at least this sharp relative to the reference "
+                             "(the share is shown larger than the shared window); 0.31-0.79 for real "
+                             "receiver views, 0.95-2.45 for swapped ones")
     parser.add_argument("--mix", action="store_true", help="build build/dataset/mixed from existing pairs")
     parser.add_argument("--repeat", type=int, default=10)
     args = parser.parse_args()
@@ -143,7 +159,9 @@ def main() -> None:
 
     files = sorted(p for p in args.input.glob("*.png") if p.stem != "test")
     for split in ("train", "val"):
-        (args.out / split).mkdir(parents=True, exist_ok=True)
+        # Start over, so that pairs skipped this time do not linger.
+        shutil.rmtree(args.out / split, ignore_errors=True)
+        (args.out / split).mkdir(parents=True)
     kept = 0
     for index, path in enumerate(files):
         image = cv2.imread(str(path), cv2.IMREAD_COLOR)
@@ -158,9 +176,15 @@ def main() -> None:
             print(f"{path.name}: matched area too small")
             continue
         receiver, sender, scale = pair
+        relative = sharpness(receiver) / sharpness(sender)
+        if relative >= args.max_sharpness:
+            print(f"{path.name}: scale {scale:.3f}, input sharpness {relative:.2f} of the reference, "
+                  "skipped (share shown larger than the shared window)")
+            continue
         quality = psnr(receiver, sender)
         verdict = "kept" if quality >= args.min_psnr else "skipped (content differs)"
-        print(f"{path.name}: scale {scale:.3f}, {receiver.shape[1]}x{receiver.shape[0]}, PSNR {quality:.1f} dB, {verdict}")
+        print(f"{path.name}: scale {scale:.3f}, {receiver.shape[1]}x{receiver.shape[0]}, "
+              f"input sharpness {relative:.2f}, PSNR {quality:.1f} dB, {verdict}")
         if quality < args.min_psnr:
             continue
         split = "val" if index % 8 == 7 else "train"
