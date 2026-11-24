@@ -54,12 +54,15 @@ struct TextGenerator {
         och att det som för på är med inte en till av om så men har kan ska också från när alla vill här där \
         måste bara efter över åtgärd ändring förändring ärende översikt säkerhet användare möte fråga svar \
         kund leverans tjänst miljö version fel lösning vecka idag imorgon ansvar beslut förslag också läsa \
-        skriva sätt även redan tänker behöver gärna nästa första område räkning betalning förfallodag
+        skriva sätt även redan tänker behöver gärna nästa första område räkning betalning förfallodag \
+        år äldre öppen återställ ändå önskemål överföring äger åter ökning öka återkoppling ärendet \
+        överens åtkomst ännu öppna ändra
         """.split(separator: " ").map(String.init)
 
     static let names = [
         "Anna", "Erik", "Maria", "Johan", "Sara", "Lars", "Emma", "Karl", "Ida", "Oskar", "Lina", "Nils",
         "Alex", "Sam", "Priya", "Chen", "Maja", "Omar", "Elin", "Jonas", "Fatima", "Mikael", "Hanna", "Viktor",
+        "Åsa", "Åke", "Björn", "Göran", "Märta", "Örjan", "Jörgen", "Mårten",
     ]
 
     // MARK: - Basic pieces
@@ -91,12 +94,65 @@ struct TextGenerator {
         }
     }
 
-    mutating func sentence(words count: Int, swedish: Bool = false) -> String {
-        let vocabulary = swedish ? Self.swedishWords : Self.proseWords
+    /// An amount in euros, written the ways invoices, price lists and chats
+    /// do: "1 250,00 €", "€12.99", "EUR 49".
+    mutating func amount() -> String {
+        let value = Double.random(in: 0...2000, using: &random) * (random.chance(0.2) ? 100 : 1)
+        let whole = Int(value)
+        let cents = String(format: "%02d", Int((value - Double(whole)) * 100))
+        func grouped(_ separator: String) -> String {
+            var digits = String(whole)
+            var groups: [String] = []
+            while digits.count > 3 {
+                groups.insert(String(digits.suffix(3)), at: 0)
+                digits.removeLast(3)
+            }
+            return ([digits] + groups).joined(separator: separator)
+        }
+        switch Int.random(in: 0..<7, using: &random) {
+        case 0: return grouped(" ") + "," + cents + " €"
+        case 1: return grouped("\u{202F}") + "," + cents + "\u{00A0}€"
+        case 2: return "€" + grouped(",") + "." + cents
+        case 3: return "€ " + String(whole)
+        case 4: return String(whole) + " €"
+        case 5: return String(whole) + "€"
+        default: return random.pick(["EUR ", "€"]) + grouped(random.pick([",", ".", " "]))
+        }
+    }
+
+    /// Words with letters from other European languages, as in names and
+    /// places.
+    static let foreignWords = ["Müller", "José", "Søren", "François", "Zoë", "Ægir", "Łukasz", "Çelik",
+                               "naïve", "café", "résumé", "Straße", "Gödel", "Peña", "Øresund", "Dvořák"]
+
+    /// Typography, units, symbols and other currencies, which are common in
+    /// documents and chats but rare in code.
+    mutating func symbolPhrase() -> String {
+        let n = Int.random(in: 1...99, using: &random)
+        let m = Int.random(in: 1...99, using: &random)
+        return random.pick([
+            "\(n)–\(n + m)", "—", "…", "“\(word())”", "‘\(word())’", "«\(word())»", "„\(word())“", "•",
+            "\(n) °C", "\(n)°", "±\(n)", "\(n) × \(m)", "\(n) ÷ \(m)", "≈ \(n) %", "≤ \(n)", "≥ \(n)", "≠",
+            "\(n) µs", "\(n) m²", "\(n) m³", "\(n) ‰", "½", "¼", "¾",
+            "→", "←", "↑", "↓", "⇒", "↔",
+            "£\(n)", "$\(n).\(m)", "¥\(n * 100)", "\(n) kr", "\(n):-",
+            "§ \(n)", "©", "®", "™", "№ \(n)", "✓", "✗", "★", "†",
+            random.pick(Self.foreignWords),
+        ])
+    }
+
+    /// A sentence in English or, without `swedish`, sometimes in Swedish, as
+    /// in comments and messages of Swedish teams.
+    mutating func sentence(words count: Int, swedish: Bool? = nil) -> String {
+        let vocabulary = (swedish ?? random.chance(0.2)) ? Self.swedishWords : Self.proseWords
         var words: [String] = []
         for index in 0..<count {
             var word: String
-            if random.chance(0.05) {
+            if random.chance(0.03) {
+                word = symbolPhrase()
+            } else if random.chance(0.03) {
+                word = amount()
+            } else if random.chance(0.05) {
                 word = number()
             } else if random.chance(0.04) {
                 word = random.pick(Self.names)

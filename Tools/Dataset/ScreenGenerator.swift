@@ -497,6 +497,8 @@ struct ScreenGenerator {
             for column in 0..<columns {
                 let cell = CGRect(x: left + CGFloat(column) * columnWidth, y: cellTop, width: columnWidth, height: rowHeight)
                 var label = row == 0 ? text.word().capitalized
+                    : random.chance(0.15) ? text.amount()
+                    : random.chance(0.1) ? text.symbolPhrase()
                     : random.chance(0.3) ? text.number() : String(text.sentence(words: Int.random(in: 1...3, using: &random)).dropLast())
                 while textWidth(label, font) > columnWidth - px(16), label.count > 1 { label.removeLast() }
                 drawString(label, font: row == 0 ? bold : font, color: palette.text,
