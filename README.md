@@ -63,7 +63,10 @@ macOS's own: click the window that shows the screen share, or press Escape
 to quit. The sharpened image
 is then shown in a borderless, click-through window placed exactly on top
 of the captured window, which follows the window when it moves, is resized
-or changes stacking order, and is not part of the capture itself. A small
+or changes stacking order, and is not part of the capture itself. While the
+window is moved, or the mouse drags in it (e.g. to pan a zoomed-in share),
+the overlay steps aside and shows again once the model has restored the new
+view. A small
 panel docked at the top of the window has a switch between sharpened and
 original, and × to quit. Cancelling the picker or closing the window also
 quits.
