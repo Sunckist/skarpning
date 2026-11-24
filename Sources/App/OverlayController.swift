@@ -15,6 +15,15 @@ final class OverlayController {
     private var closeTimer: Timer?
     private var closeTrackingEnd = Date.distantPast
     private var mouseMonitor: Any?
+    private var dragMonitor: Any?
+    /// Where the left mouse button was pressed in the captured window, in
+    /// AppKit screen coordinates, while it is down.
+    private var pressLocation: CGPoint?
+    /// Whether the mouse is dragging in the captured window, e.g. panning a
+    /// zoomed-in share. Every move changes the whole image, which the model
+    /// cannot restore as fast as the window draws it, so the overlay is
+    /// hidden meanwhile, like while the window is moved.
+    private var isDraggingInTarget = false
     private var activationObserver: NSObjectProtocol?
     private let handle = DividerHandle()
     /// The app's controls, docked at the top of the captured window.
@@ -57,7 +66,7 @@ final class OverlayController {
 
     /// Whether the captured window is on screen and keeps still, so that the
     /// overlay shows or is about to (false while the window is minimized,
-    /// hidden, on another space, or being moved or resized).
+    /// hidden, on another space, being moved or resized, or dragged in).
     private(set) var isTargetSteady = true {
         didSet { if isTargetSteady != oldValue { onTargetSteadinessChange?() } }
     }
@@ -104,6 +113,9 @@ final class OverlayController {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] _ in self?.trackClosely()
         }
+        dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
+            [weak self] event in self?.handleLeftMouse(event)
+        }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.trackClosely() }
@@ -117,6 +129,10 @@ final class OverlayController {
         closeTimer = nil
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor) }
+        dragMonitor = nil
+        pressLocation = nil
+        isDraggingInTarget = false
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         activationObserver = nil
         if let view {
@@ -166,6 +182,11 @@ final class OverlayController {
             lastBounds = bounds
             steadySince = Date()
             freshSince = mach_absolute_time()
+            return
+        }
+        if isDraggingInTarget {
+            conceal()
+            isTargetSteady = false
             return
         }
         isTargetSteady = true
@@ -314,6 +335,52 @@ final class OverlayController {
         }
     }
 
+    /// How far the mouse must move with the button down before it counts as
+    /// dragging, in points, so that clicks do not hide the overlay.
+    private static let dragThreshold: CGFloat = 4
+    /// Host time of the last mouse move of the current drag.
+    private var lastDragTime: UInt64 = 0
+
+    /// Hides the overlay while the left mouse button drags in the captured
+    /// window, and lets it show again, once the model has restored a frame
+    /// of where the drag ended, when the button is released. Only sees
+    /// events sent to other apps, so not drags of the divider handle.
+    private func handleLeftMouse(_ event: NSEvent) {
+        let location = NSEvent.mouseLocation
+        switch event.type {
+        case .leftMouseDown:
+            // In the captured window, not in another app's window in front of
+            // it. The captured window's app may draw parts of it in windows of
+            // its own, like Slack the shared screen, so any of its windows count.
+            pressLocation = nil
+            guard let window, window.frame.contains(location),
+                  let owner = targetWindowID.flatMap({ Self.info(of: $0)?.ownerPID }),
+                  Self.ownerOfFrontmostWindow(at: CGPoint(x: location.x, y: Self.mainHeight - location.y)) == owner
+            else { return }
+            pressLocation = location
+        case .leftMouseDragged:
+            guard let pressLocation else { return }
+            if !isDraggingInTarget {
+                guard hypot(location.x - pressLocation.x, location.y - pressLocation.y) >= Self.dragThreshold
+                else { return }
+                DebugLog.log("overlay: hidden while dragging in window \(targetWindowID.map { "\($0)" } ?? "?")")
+                isDraggingInTarget = true
+                track()
+            }
+            lastDragTime = mach_absolute_time()
+        case .leftMouseUp:
+            pressLocation = nil
+            guard isDraggingInTarget else { return }
+            isDraggingInTarget = false
+            // Frames captured after the last move show where the drag ended.
+            freshSince = lastDragTime
+            steadySince = Date()
+            track()
+        default:
+            break
+        }
+    }
+
     /// Whether the overlay is on screen and in front of the window `id`.
     ///
     /// Only then is the overlay reordered, so that windows the user brings
@@ -365,6 +432,28 @@ final class OverlayController {
                 covering.contains { ($0[kCGWindowOwnerPID as String] as? Int) != ownerPID })
     }
 
+    /// The process owning the frontmost normal window (other than
+    /// Skärpning!'s) at `point`, in global display coordinates.
+    private static func ownerOfFrontmostWindow(at point: CGPoint) -> Int? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
+        for entry in list {
+            guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? Int, pid != ownPID,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let boundsValue = entry[kCGWindowBounds as String],
+                  let bounds = CGRect(dictionaryRepresentation: boundsValue as! CFDictionary),
+                  bounds.contains(point)
+            else { continue }
+            return pid
+        }
+        return nil
+    }
+
+    private static var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+
     /// The part of `bounds` (global display coordinates) on the display
     /// that shows most of it, like the part `WindowCapture` captures.
     private static func capturedPart(of bounds: CGRect) -> CGRect? {
@@ -381,7 +470,6 @@ final class OverlayController {
     /// Converts from display coordinates (origin top left of the main display)
     /// to AppKit screen coordinates (origin bottom left of the main display).
     private static func appKitFrame(fromDisplayRect rect: CGRect) -> CGRect {
-        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
-        return CGRect(x: rect.minX, y: mainHeight - rect.maxY, width: rect.width, height: rect.height)
+        CGRect(x: rect.minX, y: mainHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 }
