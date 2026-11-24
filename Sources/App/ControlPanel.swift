@@ -9,7 +9,7 @@ final class ControlPanel {
     private let content: NSHostingView<ControlPanelView>
 
     init(model: AppModel) {
-        content = NSHostingView(rootView: ControlPanelView(model: model))
+        content = NSHostingView(rootView: ControlPanelView(model: model, hover: PanelHover()))
         content.sizingOptions = [.intrinsicContentSize]
         // Non-activating, so that using it does not bring Skärpning! in
         // front of the meeting app.
@@ -65,8 +65,36 @@ final class ControlPanel {
     }
 }
 
+/// Which of the panel's icon buttons the mouse is over, if any.
+final class PanelHover: ObservableObject {
+    @Published var item: String?
+
+    /// Updates `item` for a hover change over the button `name`.
+    func update(_ name: String, isHovered: Bool) {
+        if isHovered { item = name } else if item == name { item = nil }
+    }
+}
+
 struct ControlPanelView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var hover: PanelHover
+
+    /// Shows the standard About panel, with the version and build number.
+    /// Development builds (which load the model from build/models) say so,
+    /// since they keep the version of the last release.
+    static func showAbout() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if Bundle.main.object(forInfoDictionaryKey: "SharpenModelPath") != nil {
+            options[.credits] = NSAttributedString(
+                string: "Development build",
+                attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                             .foregroundColor: NSColor.secondaryLabelColor])
+        }
+        // The app is not active while the meeting app is in use, and the
+        // panel would otherwise open behind it.
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -115,14 +143,27 @@ struct ControlPanelView: View {
                     .help(warning)
             }
 
+            // A button rather than a tooltip with the version: macOS only
+            // shows tooltips while the app is active, and the meeting app
+            // usually is.
+            Button {
+                Self.showAbout()
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .buttonStyle(PanelIconButtonStyle(isHovered: hover.item == "about"))
+            .onHover { hover.update("about", isHovered: $0) }
+            .help("About Skärpning!")
+
             Button {
                 NSApp.terminate(nil)
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PanelIconButtonStyle(isHovered: hover.item == "quit"))
+            .onHover { hover.update("quit", isHovered: $0) }
             .help("Quit Skärpning!")
         }
         .padding(.horizontal, 12)
@@ -130,6 +171,21 @@ struct ControlPanelView: View {
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.15)))
         .padding(4)
+    }
+}
+
+/// An icon button for the panel: gray, bright while hovered or pressed,
+/// without a transition, like toolbar buttons. Icons of different sizes
+/// get the same frame, so that they line up.
+struct PanelIconButtonStyle: ButtonStyle {
+    var isHovered: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isHovered || configuration.isPressed ? Color.primary : Color.secondary)
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+            .transaction { $0.animation = nil }
     }
 }
 
