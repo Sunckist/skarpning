@@ -133,12 +133,12 @@ scripts/build.sh
 ```
 
 The training data (`Tools/Dataset`) is synthetic: random IDE, chat, document
-and terminal screens with generated code, prose (English and Swedish), logs,
-tables and UI elements, in varied fonts, sizes and color themes. Each screen
-is rendered at the sender's resolution, scaled down to a random sent size,
-passed through H.264 at a random quality, and paired with a crisp rendering
-at the receiver's window size. `--render-only` writes just the screens, to
-check the generator.
+and terminal screens with generated code, prose (English and Swedish),
+amounts, typographic symbols, logs, tables and UI elements, in varied fonts,
+sizes and color themes. Each screen is rendered at the sender's resolution,
+scaled down to a random sent size, passed through H.264 at a random quality,
+and paired with a crisp rendering at the receiver's window size.
+`--render-only` writes just the screens, to check the generator.
 
 Real pairs complement the synthetic data. With the shared window and the
 receiving meeting window side by side on one screen, take screenshots
