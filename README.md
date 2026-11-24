@@ -68,7 +68,7 @@ window is moved, or the mouse drags in it (e.g. to pan a zoomed-in share),
 the overlay steps aside and shows again once the model has restored the new
 view. A small
 panel docked at the top of the window has a switch between sharpened and
-original, ⓘ for the version and build number, and × to quit.
+original, ⓘ for the version, and × to quit.
 Cancelling the picker or closing the window also quits.
 
 The app captures the screen area the chosen window covers (without its own
