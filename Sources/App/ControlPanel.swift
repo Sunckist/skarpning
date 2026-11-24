@@ -79,11 +79,13 @@ struct ControlPanelView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var hover: PanelHover
 
-    /// Shows the standard About panel, with the version and build number.
-    /// Development builds (which load the model from build/models) say so,
-    /// since they keep the version of the last release.
+    /// Shows the standard About panel, with the version. Development builds
+    /// (which load the model from build/models) say so, since they keep the
+    /// version of the last release.
     static func showAbout() {
-        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        // Without the build number, which only counts releases, so it adds
+        // nothing to the version.
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [.version: ""]
         if Bundle.main.object(forInfoDictionaryKey: "SharpenModelPath") != nil {
             options[.credits] = NSAttributedString(
                 string: "Development build",
