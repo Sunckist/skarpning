@@ -175,14 +175,14 @@ The model comes in four sizes. On an M4 Pro, one 1760×1176 frame takes:
 
 `Models/` holds the trained models, as Core ML packages for the app and as
 PyTorch weights (`.pt`) to fine-tune or grow further (`--init`,
-`scripts/train.sh grow`). On 28 held-out pairs from real Slack shares
-(PSNR 26.8 dB as received):
+`scripts/train.sh grow`). On 17 held-out pairs from real Slack shares
+(PSNR 26.0 dB as received):
 
 | model | parameters | training | PSNR | full 3510×2140 frame |
 |-------|-----------:|----------|-----:|---------------------:|
-| `large-real` (default) | 383,180 | grown from medium, 30,000 steps on synthetic + real pairs; 8-bit | 31.3 dB | 74 ms |
-| `medium-real` | 176,700 | `medium-synthetic` + 30,000 steps on synthetic + real pairs | 30.5 dB | 62 ms |
-| `medium-synthetic` | 176,700 | 60,000 steps on synthetic screens | 27.7 dB | 62 ms |
+| `large-real` (default) | 383,180 | grown from medium, 30,000 steps on synthetic + real pairs; 8-bit | 31.0 dB | 74 ms |
+| `medium-real` | 176,700 | `medium-synthetic` + 30,000 steps on synthetic + real pairs | 30.1 dB | 62 ms |
+| `medium-synthetic` | 176,700 | 60,000 steps on synthetic screens | 28.3 dB | 62 ms |
 
 `large-real` is exported with 8-bit weights and activations
 (`scripts/train.sh export --quantize w8a8`, calibrated on real pairs), which
