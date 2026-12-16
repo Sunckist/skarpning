@@ -3,7 +3,7 @@
 A macOS app that makes blurry screen shares (Zoom, Slack huddles, Teams, …)
 easier to read on the receiving end, with a focus on code and text.
 
-Skärpning! (the project is called sharpen) captures the meeting window with
+Skärpning! (the project is called skarpning) captures the meeting window with
 ScreenCaptureKit, restores each new frame with a small neural network on the
 Neural Engine and shows the result in a click-through overlay exactly on top
 of the meeting window, like a filter.
@@ -13,7 +13,7 @@ of the meeting window, like a filter.
 Requires a Mac with Apple silicon (M1 or later) and macOS 14 or later.
 
 1. Download `Skärpning.dmg` from the
-   [releases](https://github.com/Sunckist/sharpen/releases), open it and
+   [releases](https://github.com/Sunckist/skarpning/releases), open it and
    drag Skärpning! to Applications.
 2. Start Skärpning! from Applications. The app is not signed with an Apple
    Developer ID, so macOS blocks the first start: click Done, open
